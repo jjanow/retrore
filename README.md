@@ -1791,7 +1791,7 @@ The following optional checks use original tool outputs and releases.
 | `RETRORE_NETHACK_313_DIR` | `NETHACK.EXE` from [NetHack 3.1.3 for DOS](https://cdimage.debian.org/mirror/archive/ftp.sunet.se/pub/games/nethack/Msdos/NH31/). Checks the MOVE catalog, selected member fixups, and resident stubs. |
 | `RETRORE_NETHACK_331_DIR` | `nethack.exe` from the [NetHack 3.3.1 real-mode DOS release](https://www.nethack.org/v331/ports/download-msdos.html). Checks unused MOVE slots and member IDs above 255. |
 | `RETRORE_DOS_MOVE_DIR` | `PROBE.EXE`, `TIGHT.OUT`, and `TIGHT.TXT` from the [Microsoft MOVE heap probe](#microsoft-move-heap-probe). Checks concurrent placement, eviction, and reuse of physical addresses. |
-| `RETRORE_VROOMM_DIR` | The TLINK 4.0 three-overlay `VROOMM.EXE` probe |
+| `RETRORE_VROOMM_DIR` | The TLINK 4.0 three-overlay `VROOMM.EXE` static probe. See [inspection steps](#tlink-40-vroomm-probe). |
 | `RETRORE_DOS_OVERLAY_PROBE_DIR` | LINK 3.65 `PADDED.EXE` with a page-aligned overlay segment and TLINK 3.01 `VROOMM.EXE` and `VROOM86.EXE` function-pointer probes built with Turbo C++ 1.01 |
 | `RETRORE_DOS_NATIVE_OVERLAY_DIR` | LINK 3.65 and 5.01.21 `TAIL365.EXE`, `TAIL501.EXE`, `BSS365.EXE`, and `BSS501.EXE` plus TLINK 3.01 and 4.0 `INSEG.EXE` and `INSEG4.EXE`. See the [build steps](#trailing-link-segments-and-flagged-tlink-pointers). |
 | `RETRORE_BORLAND_COMPILERS_DIR` | Original `TCC.EXE` from [Turbo C++ 1.01](https://altd.embarcadero.com/download/museum/tcpp101.zip) and `BCC.EXE` from [Borland C++ 2.0](https://winworldpc.com/product/borland-c/20) |
@@ -1805,6 +1805,20 @@ The following optional checks use original tool outputs and releases.
 Release CI builds one wheel and runs the synthetic suites with headless tests on Linux and Windows.
 After both jobs pass, use that wheel from the workflow artifacts for the GitHub release.
 [Release workflow](.github/workflows/release-ci.yml)
+
+### TLINK 4.0 VROOMM probe
+
+Use MASM and TLINK to build the three-overlay probe, then inspect the generated executable
+from the host. End the DOS build batch after TLINK. The probe calls INT 3Fh without installing
+a handler, so starting it can stall the emulator. The opt-in test reads the overlay entries
+from disk.
+
+```sh
+retrore info VROOMM.EXE --linker-map VROOMM.MAP --json
+```
+
+Run DOS toolchain batches under `nice -n 19 ionice -c 3 timeout -s KILL 30`
+with a deadline in seconds appropriate to the batch.
 
 ### Microsoft Pascal runtime probe
 
