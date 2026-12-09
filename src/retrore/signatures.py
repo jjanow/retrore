@@ -1,4 +1,4 @@
-"""Recognize compiler startups and runtime routines measured with DOS probes (see PLAN.md)."""
+"""Recognize compiler startups and runtime routines measured with DOS probes (see docs/validation.md)."""
 
 import re
 from dataclasses import dataclass

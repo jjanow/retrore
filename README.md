@@ -6,7 +6,7 @@ coordinates where available, and evidence for recovered transfers.
 
 The toolkit also supports AmigaDOS Hunk, Atari ST GEMDOS, Commodore 64, Apple II, Atari 8-bit,
 MSX2, NEC PC-88 and PC-98, Sharp X1 and X68000, Classic Macintosh 68k, NES / Famicom, and
-Sega Genesis / Mega Drive inputs. See the [roadmap](PLAN.md) for the project finish line and
+Sega Genesis / Mega Drive inputs. See the [roadmap](PLAN.md) (a short index into `docs/plan/`) for the project finish line and
 the [validation reference](docs/validation.md) for representative releases.
 
 Follow the DOS walkthroughs to [resolve a static overlay call](docs/dos-overlay-call.md) or
