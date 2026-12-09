@@ -8,5 +8,9 @@ dist/
 out/
 *.gpr
 *.rep/
+# AI assistant config and memory stays local, never committed.
 .claude/
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
 /LOCAL-VALIDATION.md
