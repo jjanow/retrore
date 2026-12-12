@@ -2,6 +2,30 @@
 
 Item IDs never change. PLAN.md lists them in order; details live here.
 
+## Before 1.3.0: faster releases
+
+### REL-1 · Cut release time
+
+The 1.2.0 release took about 75 minutes (2026-12-12): a 25-minute local full suite with Ghidra, then release
+CI ran the same suite again on Linux and twice on Windows, one test at a time. Target: 20 to 30 minutes, with
+no step waiting on the agent.
+
+1. Release steps: no local full Ghidra suite before a release. Locally run the default suite and the Ghidra
+   tests for changed areas (as during development); CI owns the full run on the tested wheel.
+2. Parallel tests with `pytest-xdist` (6 to 8 workers here, 4 on GitHub runners). Mark tests that share
+   state (worker, MCP, fixed ports) to run serially; prove isolation with two runs in random order.
+3. Share Ghidra imports per test file (module-scoped fixtures) in the import-heavy files: `test_targets`,
+   `test_x68k`, `test_amiga`, `test_evidence`, `test_trace`. Three files already do this.
+4. Release tiers in CI: the full suite once, on Linux, in parallel; on Windows, only a wheel smoke test (install,
+   `--help`, MCP tool list, one Ghidra import and query) plus the Windows-specific worker, MCP, and path tests.
+   The full suite is still needed once per release: development runs only the Ghidra tests for changed
+   areas, so release CI is the only complete Ghidra integration run.
+5. Publish from CI: release notes committed as `docs/release-notes/X.Y.Z.md`; on success the workflow tags
+   the commit, creates the release, attaches the tested wheel, and sets the notes. Releases still start only
+   by manual dispatch.
+
+Check: time the 1.3.0 release end to end and record it in docs/benchmarks.md.
+
 ## 1.3.0: agent workflow tools
 
 Ideas taken from REA's tool surface that fit retrore's scope (2026-12-12). Each builds on existing pieces;
