@@ -40,7 +40,13 @@ Question: is this installation ready, and is anything running stale code? (2026-
 kept 1.1 code after a redeploy.)
 Shape: check Python dependencies, `GHIDRA_HOME` and Java, the deployed commit against `main`, and running
 workers and MCP servers whose code is older than the installed version; suggest the fix for each. `--json`.
-Check: synthetic environment variables and a fake stale worker state file.
+Version check (user, 2026-12-12): compare the installed version with the latest GitHub release (one
+unauthenticated request with a short timeout; `--offline` skips it, and a failed request is reported, not an
+error) and say how to upgrade. No self-updating: retrore never downloads or installs anything itself.
+The MCP server may also note in its replies when a newer version is installed than the one it is running,
+since a client has to reconnect to pick it up.
+Check: synthetic environment variables, a fake stale worker state file, and a stubbed release response
+(newer, same, and unreachable).
 
 ## After 1.3.0: links with REA
 
