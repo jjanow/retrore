@@ -12,6 +12,7 @@ the work needs them.
 | File | What's in it | When to read it |
 | --- | --- | --- |
 | [docs/plan/done.md](docs/plan/done.md) | finished deliverables DOS-1 to DOS-4, X1-1, PC98-1: table, questions, acceptance checks | when a deliverable ID comes up |
+| [docs/plan/backlog.md](docs/plan/backlog.md) | open items AGENT-1 to AGENT-4 (1.3.0), LINK-1 to LINK-3 (REA) | when picking up an item |
 | [docs/plan/sessions.md](docs/plan/sessions.md) | older "Last session" entries, newest first | when history matters |
 | [docs/validation.md](docs/validation.md) | tested formats and original releases | before opt-in validation |
 | [docs/benchmarks.md](docs/benchmarks.md) | measurements (DOS-3 and others) | when cost is in question |
@@ -43,7 +44,13 @@ check can show that it is resolved. Platform-wide feature parity is deferred.
 
 ## Next, in order
 
-None open. Resume when a named reversing question has a reproducible blocker (above).
+Details in [docs/plan/backlog.md](docs/plan/backlog.md) (grep by ID).
+
+1. Release 1.2.0 (DOS-4): version bumped; local Ghidra suite, release CI, tag, notes, local redeploy.
+2. 1.3.0 agent workflow tools, shipped together:
+   AGENT-1 name and comment in one call · AGENT-2 call path between two routines ·
+   AGENT-3 strings inventory · AGENT-4 `retrore doctor`.
+3. After 1.3.0, links with REA: LINK-1 proposal issue → LINK-2 docs pointer → LINK-3 interop (only if wanted).
 
 ## Parked lane branches
 
