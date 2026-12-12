@@ -113,3 +113,31 @@ def test_errors_cli_and_mcp(tmp_path, capsys):
     flat.mkdir()
     with pytest.raises(CaseChainError, match="16-bit x86"):
         read_case_chain(_export(flat, b"\x00", image_format="C64_PRG"), "0")
+
+
+def test_pool_of_radiance_dispatcher_session_and_tables(tmp_path, capsys):
+    import os
+    from pathlib import Path
+
+    from retrore.decode import DecodeError, decode_table
+    from retrore.emulator import Session
+
+    directory = os.environ.get("RETRORE_POR_DIR")
+    if not directory:
+        pytest.skip("set RETRORE_POR_DIR to run the real-game test")
+    files = {path.name.upper(): path for path in Path(directory).iterdir()}
+    export = tmp_path / "export"
+    assert main(["load", str(files["START.EXE"]), "--overlay", str(files["GAME.OVR"]), "-o", str(export)]) == 0
+    capsys.readouterr()
+    # The script-opcode dispatcher: a compare chain on one byte, opcodes 00-3d without 1f.
+    report = read_case_chain(export, "GAME.OVR@3c73")
+    assert report["selector"]["operand"] == "al" and report["case_count"] == 49
+    assert report["default"]["values"] == [[0x1F, 0x1F], [0x3E, 0xFF]]
+    # The spell-routine table is filled at run time: decode refuses it until the builder has run.
+    with pytest.raises(DecodeError, match="uninitialized"):
+        decode_table(export, "ds:6b84", "far")
+    session = Session.from_export(export)
+    assert session.data_segment is not None
+    session.call("GAME.OVR@2a42b")
+    pointers = [session.pointer(f"ds:{0x6B84 + 4 * index:x}") for index in range(68)]
+    assert all(pointer.segment for pointer in pointers) and len(set(pointers)) > 30

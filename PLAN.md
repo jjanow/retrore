@@ -11,12 +11,12 @@ the work needs them.
 
 | File | What's in it | When to read it |
 | --- | --- | --- |
-| [docs/plan/done.md](docs/plan/done.md) | finished deliverables DOS-1, DOS-2, DOS-3, X1-1, PC98-1: table, questions, acceptance checks | when a deliverable ID comes up |
+| [docs/plan/done.md](docs/plan/done.md) | finished deliverables DOS-1 to DOS-4, X1-1, PC98-1: table, questions, acceptance checks | when a deliverable ID comes up |
+| [docs/plan/sessions.md](docs/plan/sessions.md) | older "Last session" entries, newest first | when history matters |
 | [docs/validation.md](docs/validation.md) | tested formats and original releases | before opt-in validation |
 | [docs/benchmarks.md](docs/benchmarks.md) | measurements (DOS-3 and others) | when cost is in question |
 
-Deliverable IDs never change. Older sessions: `git log -- PLAN.md` (no session log file yet; the first wrap
-after this split starts `docs/plan/sessions.md`). No decisions file: standing rules are in AGENTS.md.
+Deliverable IDs never change. Older sessions: `docs/plan/sessions.md`, before that `git log -- PLAN.md`. No decisions file: standing rules are in AGENTS.md.
 
 **Repo:** `jjanow/retrore` (public). Deployed copy via `tools/deploy.sh` (see AGENTS.md).
 
@@ -47,7 +47,7 @@ None open. Resume when a named reversing question has a reproducible blocker (ab
 
 ## Parked lane branches
 
-None.
+- `additions-goldbox-feedback`: DOS-4, complete and tested, waiting for the user to merge into `main`.
 
 ## Open questions for the user
 
@@ -55,9 +55,9 @@ None.
 
 ## Last session
 
-2026-11-25. Published [retrore 1.1.0](https://github.com/jjanow/retrore/releases/tag/v1.1.0) and
-installed the same wheel locally. [Release CI](https://github.com/jjanow/retrore/actions/runs/45683733253)
-passed on Linux and Windows with Ghidra 12.2. The local suite passed (529 passed, 158 skipped), and
-the installed CLI, Codex MCP, and Claude Code MCP returned the expected callee in a synthetic Ghidra
-project. The Claude Code check used a scripted model response. No roadmap items are open. Resume
-when a named reversing question has a reproducible blocker.
+2026-12-12. Added DOS-4 from Gold Box agent feedback ([done.md](docs/plan/done.md)): `SOURCE@OFFSET`
+addresses and `where-is --file-offsets`; three new `compare` pairing signals and `compare` over MCP;
+`case-chain`; the `emulator.Session` API with `call --arg/--stub/--before/--ds` and `call` over MCP;
+`decode`. Suite: 543 passed, 158 skipped (Ghidra compare tests also passed with `GHIDRA_HOME`). Checked on
+the por13/cotab13 exports and projects (see done.md). Work is on branch `additions-goldbox-feedback`,
+not merged; merging to `main` redeploys the MCP server.

@@ -12,6 +12,7 @@ Deliverable IDs never change (grep `^### DOS-1` here). Links are repointed for t
 | DOS-3 | [Measure the cost of the DOS-1 answer](../benchmarks.md#static-overlay-call-dos-3) | Complete | DOS-1 |
 | X1-1 | [Export X1turbo banked memory and device ports](../../README.md#x1turbo-memory-banks-and-devices) | Complete | None |
 | PC98-1 | [Catalog and load PC-98 FAT12 members with byte provenance](../../README.md#nec-pc-98-loader) | Complete | None |
+| DOS-4 | [Oracle and pairing tools from Gold Box feedback](#dos-4--oracle-and-pairing-tools) | Complete | None |
 
 ### DOS-1 · Static cross-overlay call
 
@@ -62,3 +63,27 @@ instruction bytes.
 
 Catalog and load PC-98 FAT12 members at supplied segments. A synthetic export checks that a byte
 in a fragmented member maps to its precise offset in the original floppy image.
+
+### DOS-4 · Oracle and pairing tools
+
+Feedback from an agent working on two Turbo Pascal 6 games that share an engine (2026-12-12). Its own
+scripts re-implemented what retrore lacked: a persistent unicorn harness with Pascal stack arguments
+and `retf N` traps, used by about 60 oracle scripts (the EXEPACK expansion in it was incidental,
+since `retrore load` already expands EXEPACK); a file offset converter; a cross-project routine pairer;
+hand-written decoders for data-segment tables; and reading compare chains from disassembly.
+
+- `SOURCE@OFFSET` file addresses in every export tool; `where-is --file-offsets`.
+- `compare`: `instructions_except_constants`, `aligned_calls`, and `unit_order` signals (the
+  fingerprint script now emits `skeleton` and `call_order`); `compare` as an MCP tool.
+- `case-chain` (CLI and MCP): a compare chain as value ranges to targets.
+- `emulator.Session`, `call --arg/--stub/--near-stub/--before/--ds`, `ds:` addresses, and `call` as
+  an MCP tool. Turbo Pascal's data segment comes from its System startup.
+- `decode` (CLI and MCP): typed records and tables, `ds:` addresses.
+
+Checks (opt-in data, nothing committed): the Session port of an after-combat summary oracle wrote
+output byte-identical to the original harness (192 cases, 960 logged calls), and a table-building
+routine left the same 68 far pointers. `case-chain` read both games' script-opcode dispatchers as
+0x00–0x3D and 0x00–0x40, each without 0x1F, matching the project's notes. `compare` went from 182
+to 647 pairs; 628 appear in the project's hand-checked ledger and all agree, the rest are runtime
+symbols the ledger leaves out. Synthetic tests cover each tool.
+

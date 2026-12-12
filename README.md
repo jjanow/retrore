@@ -144,11 +144,13 @@ array of requests), `error`, and `error_report` (the `--json` error object). The
 ```
 
 `retrore mcp` serves the same queries to [MCP](https://modelcontextprotocol.io) clients over stdio.
-It offers one tool per query command, `batch`, `where_is`, `relocations`, `lookup`, `bytes`,
-`address_map`, `info`, `load`, and `members`. Query tools take the request parameters as arguments, plus `project`,
+It offers one tool per query command, `batch`, `compare`, `where_is`, `case_chain`, `call`, `decode`,
+`relocations`, `lookup`, `bytes`, `address_map`, `info`, `load`, and `members`. Query tools take the request parameters as arguments, plus `project`,
 an optional exact Ghidra `program` name, and an optional `timeout` in seconds. `batch` takes `requests`,
 the same array `retrore batch` reads. `where_is` takes `export` and one of `bytes`, `string`, `constant`,
-or `pointer`. `bytes` and `address_map` take `export` and `address`. A call runs through the same validation and
+or `pointer`. `bytes` and `address_map` take `export` and `address`. `compare` takes `before` and `after`
+projects and the CLI's options. `case_chain`, `call`, and `decode` take `export`, `address`, and the CLI's
+options, with repeatable options as arrays (`args` as integers, `stubs` as `ADDR=POP,AX` strings). A call runs through the same validation and
 functions as the CLI. Its `structuredContent` and text content hold the JSON that `--json` prints.
 An error result has `isError: true` and carries the `--json` error object with `code`, `message`,
 and `hint`. A batch with failed rows, or a `functions` call with failed lookups, still succeeds
@@ -1063,6 +1065,16 @@ The default file lookup retains its existing coordinates, including member offse
 DOS export, pass `--source-file PROGRAM.EXE` to `bytes` or `address-map` to verify the
 original load module and recover its file offsets.
 
+Every export tool that takes an address (`bytes`, `address-map`, `where-is --pointer`, `lookup`, `relocs`,
+`case-chain`, `decode`, `call`) also accepts `SOURCE@OFFSET`, a hexadecimal offset in an input file, such
+as `GAME.OVR@3cab`. It names the unit loaded from that file offset and fails if none or several were.
+Add `--file-offsets` to `where-is` (`file_offsets` over MCP) to give each match its input file and offset.
+
+```sh
+.venv/bin/retrore where-is --export out/pool --pointer GAME.OVR@3cab --file-offsets
+.venv/bin/retrore bytes GAME.OVR@3cab --export out/pool --size 8
+```
+
 On all platforms, repeat `--runtime-load UNIT=HEX` to describe an observed view using linear
 load addresses. Use `UNIT=unmapped` for an absent unit. Other units keep their exported locations
 in that view. DOS also supports the existing `--runtime-base` and `--overlay-segment UNIT=HEX`
@@ -1155,6 +1167,29 @@ table reads.
 ```sh
 .venv/bin/python -m pytest -q tests/test_jump_tables.py tests/test_phantasie_iii_dungeon.py -k phantasie_iii
 ```
+
+### Compare chains and data tables
+
+```sh
+.venv/bin/retrore case-chain GAME.OVR@3c73 --export out/pool --json
+.venv/bin/retrore decode ds:6b84 --export out/pool --fields routine=far --count 68
+.venv/bin/retrore decode ds:2 --export out/pool --fields "id=u8,hp=s16,name=pstr:15" --count 10 --stride 20
+```
+
+`case-chain` reads a `case` or `switch` compiled to compares and conditional jumps, with no jump table,
+from a 16-bit x86 export. Give the first compare or a routine entry shortly before it. It follows the
+path taken when no case matches and tracks which selector values can reach each target, so `cmp`/`jcc`
+runs, value groups, ranges, signed compares, `dec` and `sub` chains, and jump hops all come out exact:
+every value of the selector's width reaches one target. The report gives the selector and the
+instruction that loaded it, each case's values as inclusive ranges with its target and first call, the
+default target with the values left over, and every compare site.
+
+`decode` reads typed records from an export's initialized bytes: `u8`, `s8`, `u16`, `s16`, `u32`,
+`s32`, `far` and `near` pointers (resolved to unit addresses), `pstr:N` (a Pascal string of up to N
+characters), `cstr:N`, `bytes:N`, and `pad:N`, each optionally named as `NAME=TYPE`. `--count` and
+`--stride` read a table. `ds:OFFSET` addresses the data segment from the map or, for Turbo Pascal, from
+its startup code; `--ds` overrides it. Memory the program fills at run time is refused with a pointer
+to `call`, which can run the code that fills it.
 
 ### Limit Ghidra address query results
 
@@ -1315,7 +1350,13 @@ identity checks.
 
 `compare` identifies unique normalized instruction bodies on the same Ghidra language. It also
 uses stable symbols, matched callers and callees, and referenced data to report changed and cross-port
-candidates. JSON includes the match method, shared evidence, and unresolved alternatives. Use
+candidates. On the same language it also pairs routines of at least 12 instructions whose bodies are
+equal except for constants (`instructions_except_constants`), and then spreads from the pairs found:
+unpaired callees at the same place in the ordered call lists of a paired routine (`aligned_calls`), and
+unpaired routines between two consecutive pairs in the same before and after units, when both gaps
+hold the same number of routines at matching relative positions (`unit_order`). Both need sizes within a
+factor of 1.5. On two Turbo Pascal games that share an engine, these took the pairs from 182 to 647,
+with none contradicting a hand-checked ledger. JSON includes the match method, shared evidence, and unresolved alternatives. Use
 `--limit` and `--offset` to review another page. The result can identify where a routine changed
 without establishing that the two routines have identical behavior.
 
@@ -1576,6 +1617,46 @@ Addresses and register values are hexadecimal. `--mem` writes literal bytes in t
 `--read` sizes are decimal or `0x`-prefixed. Repeat these options for additional ranges. JSON returns
 the resolved address, final registers as integers, and requested memory bytes as hex strings. The
 default instruction limit is one million. Set `--limit N` for another budget.
+
+On 16-bit x86 exports, `call` can also run a routine the way a test oracle needs it, in one machine
+that keeps its memory between steps. `--arg HEX,...` pushes stack words in order (Pascal pushes the
+first parameter first; a far pointer is its segment, then its offset). `--stub ADDR=POP,AX` skips a far
+routine that draws, plays sound, or waits for input: it returns at once with `RETF POP` (decimal) and
+the given AX (hex). `--near-stub` does the same for near routines. `--before ADDR` calls an initializer
+first. Addresses may be `ds:OFFSET`, with the data segment from the map or Turbo Pascal's startup
+(`--ds` overrides it), or `SOURCE@OFFSET`.
+
+```sh
+.venv/bin/retrore call GAME.OVR@5e94 --far --export out/pool --arg 0,9 \
+  --stub root:41f8=16 --stub GAME.OVR@2cc8c=22,d --mem ds:443a=01 --read ds:443a=4 --json
+```
+
+For many cases, use the `Session` Python API. It keeps memory, stubs, and hooks across calls, so
+an initializer's tables stay for the routine under test. Hooks receive the session: `arg(k)` reads the
+word `k` bytes above the return address, and `return_from(pop=, ax=)` returns like `RETF`. `alloc(n)`
+gives zeroed memory from a heap above the image and stack.
+
+```python
+from pathlib import Path
+
+from retrore.emulator import Session
+
+session = Session.from_export(Path("out/pool"))
+session.call("GAME.OVR@2a42b")  # builds a table of far pointers in the data segment
+log = []
+
+
+def text(s):
+    log.append((s.arg(4), s.arg(2), s.arg(0)))
+    s.return_from(pop=10)
+
+
+session.hook("root:76b6", text)
+session.stub("root:41f8", pop=16)
+session.set_byte("ds:443a", 1)
+result = session.call("GAME.OVR@5e94", [0, 9], limit=200_000_000)
+print(result.registers["ax"], session.pointer("ds:6b84"), log)
+```
 
 On real-mode x86, repeat `--ivt-interrupt HEX` for the software interrupt vectors the guest
 may take from the interrupt vector table. Use `--mem` to seed the table with little-endian
