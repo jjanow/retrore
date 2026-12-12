@@ -10,19 +10,21 @@ The 1.2.0 release took about 75 minutes (2026-12-12): a 25-minute local full sui
 CI ran the same suite again on Linux and twice on Windows, one test at a time. Target: 20 to 30 minutes, with
 no step waiting on the agent.
 
-Status 2026-12-12: steps 1, 2, 4 and 5 are in place (see docs/releasing.md); step 3 was dropped; the check
+Status 2026-12-12: steps 1, 2, 4 and 5 are in place (see docs/releasing.md); step 3 is deferred; the check
 waits for the 1.3.0 release.
 
 1. Done. Release steps: no local full Ghidra suite before a release; CI owns the full run on the tested wheel.
 2. Done. Parallel tests with `pytest-xdist`: two local splits passed (`-n 8` 9 min 23 s, `-n 6` 8 min 48 s,
    both 610 passed, 95 skipped; serial 24 min 56 s). Release CI runs `-n auto`. No test needed a serial mark.
-3. Dropped. Sharing Ghidra imports: a synthetic import takes about 5 s, and the slow tests spend their time
+3. Deferred (user to confirm). Sharing Ghidra imports: only a trivial C64 import was timed (about 5 s); the
+   larger DOS and X68k imports were not. The duration profile suggests the slow tests spend their time
    in repeated headless launches (annotation scripts, queries, compare), not imports. Most imports in the
    named files are of distinct programs and many tests mutate their project. Copying a project to a new
    name does work, if needed later. The parallel run is bounded by `test_layout_recovers_a_record_array`
-   (about 2 min).
+   (about 2 min). Revisit if the first tiered CI run is still slow on Linux.
 4. Done. CI tiers: Linux runs the smoke test (`tools/smoke_test.py`) and the full suite with Ghidra in
    parallel; Windows runs the suite without Ghidra, the smoke test, and the worker and MCP Ghidra tests.
+   Other Ghidra tests (including paths with spaces) now run on Linux only.
 5. Done. Publish from CI: `gh workflow run release-ci.yml --ref main -f publish=true` checks the notes
    (`docs/release-notes/X.Y.Z.md`) and that the tag is new, and after both test jobs pass tags the commit,
    creates the release with the tested wheel, and sets the notes plus the run and changelog links.
