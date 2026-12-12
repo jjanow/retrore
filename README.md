@@ -86,10 +86,10 @@ version, commit, and install time) to the worker directory described under
 [persistent query workers](#persistent-query-workers), and remove it when they exit. Doctor compares
 those records with the installation on disk. Servers started by retrore 1.2.0 or older write no record
 and are not listed. An editable install (`pip install -e`) keeps the same metadata when its source
-changes, so doctor cannot tell its servers apart. A running MCP server also checks the installation,
-at most every 10 seconds as it answers tool calls, and adds a one-time text note to the tool result when a newer version or commit is
-installed. The MCP `doctor` tool returns the same report and skips the release check unless called
-with `offline: false`.
+changes, so doctor cannot tell its servers apart. A running MCP server also checks the installation
+at most every 10 seconds as it answers tool calls. When a newer version or commit is installed, it
+adds a one-time text note to that tool result. The MCP `doctor` tool returns the same report and
+skips the release check unless called with `offline: false`.
 
 ### Try a synthetic program
 
