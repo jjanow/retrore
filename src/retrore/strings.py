@@ -32,14 +32,15 @@ _SJIS_TOKEN = rb"[\x81-\x9f\xe0-\xfc][\x40-\x7e\x80-\xfc]|[\x09\x0a\x0d\x20-\x7e
 
 
 def _is_text(char: str) -> bool:
-    """Printable ASCII, or a non-ASCII letter, digit, punctuation mark, currency sign, or space.
+    """Printable ASCII, or a non-ASCII letter, digit, punctuation mark, currency sign, or ideographic space.
 
-    Box drawing, arrows, and other symbols are left out: in binary data they are mostly noise.
+    Box drawing, arrows, other symbols, and the no-break space (byte FF in cp437 and latin-1, a common fill)
+    are left out: in binary data they are mostly noise.
     """
     if char.isascii():
         return 0x20 <= ord(char) <= 0x7E
     category = unicodedata.category(char)
-    return category[0] in "LNP" or category in ("Sc", "Zs")
+    return category[0] in "LNP" or category == "Sc" or char == "\u3000"
 
 
 def _byte_table(encoding: str) -> dict[int, str]:
