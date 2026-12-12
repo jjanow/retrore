@@ -164,6 +164,10 @@ Use `retrore load INPUT -o EXPORT --json` to create `image.bin` and `map.json`.
 For decompilation or references, run `retrore ghidra import EXPORT PROJECT --json`,
 then `retrore decomp ADDRESS --project PROJECT --json` or
 `retrore xrefs ADDRESS --project PROJECT --json`.
+Use `retrore strings --export EXPORT --project PROJECT --json` to list text and the code that uses it,
+`retrore callpath FROM TO --project PROJECT --json` to see how one routine reaches another, and
+`retrore annotate --project PROJECT --function ADDRESS=NAME --apply` to record names you work out.
+If a command fails to start, run `retrore doctor` and follow its fixes.
 Use `retrore COMMAND --help` to check supported arguments and cite the addresses
 and tool evidence behind your findings.
 ```
@@ -1698,7 +1702,8 @@ and any `error`.
 ### Errors, exit statuses, and time budgets
 
 `ghidra import`, `decomp`, `gaps`, `batch`, `xrefs`, `callers`, `callees`, `func`, `functions`,
-`symbols`, `inventory`, `callgraph`, `callpath`, `context`, `coverage`, and `trace` accept `--timeout SECONDS`.
+`symbols`, `inventory`, `callgraph`, `callpath`, `context`, `coverage`, `immediates`, `strings --project`, and `trace`
+accept `--timeout SECONDS`.
 Imports default to 3600 seconds and single queries to 600. A batch defaults to
 600 seconds or 60 seconds per query, whichever is larger. `0` disables the limit. `trace` applies
 the budget to its `--project` comparison.

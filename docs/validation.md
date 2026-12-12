@@ -53,6 +53,12 @@ outside the repository. See the [roadmap](../PLAN.md) for current deliverables.
   signals, and the 0.25 placement bound in `unit_order` was set after the one pair that disagreed, so
   this is a consistency check rather than independent proof.
   [Opt-in dispatcher and session checks](../tests/test_case_chains.py)
+- Pool of Radiance DOS v1.3 (2026-12-12, 1.3.0 tools, checked by hand). `callpath` from the
+  `START.EXE` entry to a routine four calls deep found its three shortest paths through a warm worker
+  in about 0.2 seconds. `strings` on the `START.EXE` export with `GAME.OVR` found 1,177 strings,
+  1,069 of them Pascal constants; in overlay unit `tpov_0085`, 74 of 75 have a Ghidra reference or a
+  matching immediate operand. Immediate matches for strings near the start of the data segment
+  include ordinary small constants, so they are candidates to check, not proof.
 
 ## Runtime signature validation
 
