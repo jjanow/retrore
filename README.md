@@ -1066,8 +1066,10 @@ DOS export, pass `--source-file PROGRAM.EXE` to `bytes` or `address-map` to veri
 original load module and recover its file offsets.
 
 Every export tool that takes an address (`bytes`, `address-map`, `where-is --pointer`, `lookup`, `relocs`,
-`case-chain`, `decode`, `call`) also accepts `SOURCE@OFFSET`, a hexadecimal offset in an input file, such
-as `GAME.OVR@3cab`. It names the unit loaded from that file offset and fails if none or several were.
+`case-chain`, `decode`, and `call` on 16-bit x86) also accepts `SOURCE@OFFSET`, a hexadecimal offset in an
+input file, such as `GAME.OVR@3cab`. It names the unit loaded from that file offset and fails if none or
+several were. A disk member's name takes offsets inside the member; a disk image's name takes offsets
+inside the image.
 Add `--file-offsets` to `where-is` (`file_offsets` over MCP) to give each match its input file and offset.
 
 ```sh
@@ -1172,8 +1174,8 @@ table reads.
 
 ```sh
 .venv/bin/retrore case-chain GAME.OVR@3c73 --export out/pool --json
-.venv/bin/retrore decode ds:6b84 --export out/pool --fields routine=far --count 68
 .venv/bin/retrore decode ds:2 --export out/pool --fields "id=u8,hp=s16,name=pstr:15" --count 10 --stride 20
+.venv/bin/retrore call GAME.OVR@2a42b --far --export out/pool --decode ds:6b84 routine=far 68
 ```
 
 `case-chain` reads a `case` or `switch` compiled to compares and conditional jumps, with no jump table,
@@ -1188,8 +1190,9 @@ default target with the values left over, and every compare site.
 `s32`, `far` and `near` pointers (resolved to unit addresses), `pstr:N` (a Pascal string of up to N
 characters), `cstr:N`, `bytes:N`, and `pad:N`, each optionally named as `NAME=TYPE`. `--count` and
 `--stride` read a table. `ds:OFFSET` addresses the data segment from the map or, for Turbo Pascal, from
-its startup code; `--ds` overrides it. Memory the program fills at run time is refused with a pointer
-to `call`, which can run the code that fills it.
+its startup code; `--ds` overrides it. `decode` reads only what the image initializes. For a table the
+program fills at run time, run the code that fills it with `call --decode ADDR FIELDS COUNT` (`decode`
+objects over MCP), or `Session.decode` in Python, which read the same fields from live memory.
 
 ### Limit Ghidra address query results
 
@@ -1355,8 +1358,8 @@ equal except for constants (`instructions_except_constants`), and then spreads f
 unpaired callees at the same place in the ordered call lists of a paired routine (`aligned_calls`), and
 unpaired routines between two consecutive pairs in the same before and after units, when both gaps
 hold the same number of routines at matching relative positions (`unit_order`). Both need sizes within a
-factor of 1.5. On two Turbo Pascal games that share an engine, these took the pairs from 182 to 647,
-with none contradicting a hand-checked ledger. JSON includes the match method, shared evidence, and unresolved alternatives. Use
+factor of 1.5. Pairs from these two signals stay review candidates: `annotations transfer` skips them
+even when their bodies match. [Validation](docs/validation.md) records a run on two related games. JSON includes the match method, shared evidence, and unresolved alternatives. Use
 `--limit` and `--offset` to review another page. The result can identify where a routine changed
 without establishing that the two routines have identical behavior.
 

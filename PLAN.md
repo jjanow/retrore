@@ -55,7 +55,7 @@ None.
 
 ## Last session
 
-2026-12-12. Added DOS-4 from Gold Box agent feedback ([done.md](docs/plan/done.md)): `SOURCE@OFFSET`
+2026-12-12. Added DOS-4 from Gold Box project feedback ([done.md](docs/plan/done.md)): `SOURCE@OFFSET`
 addresses and `where-is --file-offsets`; three new `compare` pairing signals and `compare` over MCP;
 `case-chain`; the `emulator.Session` API with `call --arg/--stub/--before/--ds` and `call` over MCP;
 `decode`. Suite: 543 passed, 158 skipped (Ghidra compare tests also passed with `GHIDRA_HOME`). Checked on

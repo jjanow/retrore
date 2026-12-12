@@ -94,11 +94,19 @@ def _site(record: dict) -> tuple[str, int]:
     return unit, offset
 
 
+# Pairs placed only by their position among other pairs stay review candidates even when the bodies match.
+POSITIONAL_SIGNALS = frozenset({"aligned_calls", "unit_order"})
+
+
+def _transferable(match: dict) -> bool:
+    return match["status"] == "same_body" and match.get("matched_by") not in POSITIONAL_SIGNALS
+
+
 def _instruction_matches(matches: dict) -> dict:
     locations = {}
     destinations = set()
     for entry, match in matches.items():
-        if match["status"] != "same_body" or "instruction_map" not in match:
+        if not _transferable(match) or "instruction_map" not in match:
             continue
         destination_entry = _site(match["after"])
         entry_aligned = False
@@ -233,7 +241,7 @@ def transfer_annotations(document: Path, comparison: Path) -> dict:
                 reason = "instruction_function_mismatch"
             elif match is None:
                 reason = "no_function_entry_match_on_page"
-            elif match["status"] != "same_body" or not same_language:
+            elif not _transferable(match) or not same_language:
                 reason = "function_match_requires_review"
             elif destination["unit"] is None or type(destination["offset"]) is not int:
                 reason = "destination_has_no_unit"

@@ -73,11 +73,7 @@ def decode_table(export: Path, address: str, fields: str, *, count: int = 1, str
     """Decode count records of the given fields starting at address, stride bytes apart."""
     layout = parse_fields(fields)
     size = sum(width for _, _, width in layout)
-    if type(count) is not int or not 1 <= count <= MAX_ROWS:
-        raise DecodeError(f"count must be between 1 and {MAX_ROWS}")
-    stride = size if stride is None else stride
-    if type(stride) is not int or not 0 < stride <= 0x10000:
-        raise DecodeError("stride must be a positive byte count")
+    stride = check_table(layout, count, stride)
     image = (export / "image.bin").read_bytes()
     program = read_map(export)
     units = image_units(program, len(image))
@@ -105,17 +101,47 @@ def decode_table(export: Path, address: str, fields: str, *, count: int = 1, str
     if end > unit.linear + unit.file_size:
         raise DecodeError(f"the table runs past the initialized bytes of unit {unit.name}")
 
+    def place(linear: int) -> dict:
+        return locate(program, units, linear)
+
+    def read(linear: int, size: int) -> bytes:
+        position = unit.image_offset + linear - unit.linear
+        return image[position:position + size]
+
+    rows = decode_records(read, start, layout, count, stride, ds=ds, place=place, order=order, codec=codec)
+    return table_report(place(start), layout, count, stride, ds, rows)
+
+
+def table_report(address: dict, layout: list, count: int, stride: int, ds: int | None, rows: list) -> dict:
+    return {"address": address, "data_segment": ds, "record_size": sum(width for _, _, width in layout),
+            "stride": stride, "count": count,
+            "fields": [{"name": name, "type": kind, "size": width} for name, kind, width in layout if kind != "pad"],
+            "rows": rows}
+
+
+def check_table(layout: list, count: int, stride: int | None) -> int:
+    """Validate count and stride for a parsed layout; return the stride."""
+    if type(count) is not int or not 1 <= count <= MAX_ROWS:
+        raise DecodeError(f"count must be between 1 and {MAX_ROWS}")
+    stride = sum(width for _, _, width in layout) if stride is None else stride
+    if type(stride) is not int or not 0 < stride <= 0x10000:
+        raise DecodeError("stride must be a positive byte count")
+    return stride
+
+
+def decode_records(read, start: int, layout: list, count: int, stride: int, *, ds: int | None, place,
+                   order: str = "little", codec: str = "cp437") -> list[dict]:
+    """Decode records with read(linear, size) -> bytes; place(linear) -> location dict."""
     def pointer(segment: int, offset: int) -> dict:
-        place = locate(program, units, segment * 16 + offset)
-        return {"pointer": f"{segment:04x}:{offset:04x}", "unit_address": place["unit_address"]}
+        return {"pointer": f"{segment:04x}:{offset:04x}", "unit_address": place(segment * 16 + offset)["unit_address"]}
 
     rows = []
     for index in range(count):
         linear = start + index * stride
-        position = unit.image_offset + linear - unit.linear
         values = {}
+        position = linear
         for name, kind, width in layout:
-            raw = image[position:position + width]
+            raw = read(position, width)
             if kind in _INTEGERS:
                 values[name] = int.from_bytes(raw, order, signed=_INTEGERS[kind][1])
             elif kind == "far":
@@ -133,7 +159,5 @@ def decode_table(export: Path, address: str, fields: str, *, count: int = 1, str
             elif kind == "bytes":
                 values[name] = raw.hex()
             position += width
-        rows.append({"address": locate(program, units, linear), "values": values})
-    return {"address": locate(program, units, start), "data_segment": ds, "record_size": size, "stride": stride,
-            "count": count, "fields": [{"name": name, "type": kind, "size": width} for name, kind, width in layout
-                                       if kind != "pad"], "rows": rows}
+        rows.append({"address": place(linear), "values": values})
+    return rows

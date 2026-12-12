@@ -178,9 +178,13 @@ def test_session_keeps_memory_and_stubs_between_calls(tmp_path, capsys):
     (export / "image.bin").write_bytes(image)
     (export / "map.json").write_text(json.dumps(program), encoding="utf-8")
     assert main(["call", "root:7", "--export", str(export), "--far", "--ds", "2000", "--before", "root:0",
-                 "--arg", "3,4", "--stub", "root:21=2,42", "--read", "ds:12=2", "--json"]) == 0
+                 "--arg", "3,4", "--stub", "root:21=2,42", "--read", "ds:12=2", "--decode", "ds:10", "u16", "2",
+                 "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["registers"]["ax"] == 0x42 and report["memory"][0]["data"] == "0c00"
+    assert [row["values"]["f0"] for row in report["tables"][0]["rows"]] == [5, 12]
+    table = session.decode("ds:20", "target=far")
+    assert table["rows"][0]["values"]["target"]["pointer"] == f"{block.segment:04x}:0000"
     assert report["data_segment"] == 0x2000
 
 

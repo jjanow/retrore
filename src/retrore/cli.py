@@ -587,13 +587,14 @@ def _stub(text: str) -> tuple[str, int, int | None]:
 def call_report(export: Path, address: str, *, far: bool = False, regs: dict | None = None,
                 writes: list | None = None, reads: list | None = None, limit: int = DEFAULT_INSTRUCTION_LIMIT,
                 ivt_interrupts: tuple = (), args: tuple = (), stubs: list | None = None, near_stubs: list | None = None,
-                before: tuple = (), data_segment: int | None = None) -> dict:
+                before: tuple = (), data_segment: int | None = None, tables: list | None = None) -> dict:
     """Run a routine as `retrore call --json` does. Stack arguments, stubs, earlier calls, ds: addresses and
     SOURCE@OFFSET file addresses run it in one persistent session on 16-bit x86 exports."""
     regs, writes, reads, stubs, near_stubs = regs or {}, writes or [], reads or [], stubs or [], near_stubs or []
+    tables = tables or []
     backend = RoutineBackend.from_export(export)
     texts = [address, *before, *(where for where, _ in writes), *(where for where, _ in reads)]
-    session_needed = (args or stubs or near_stubs or before or data_segment is not None
+    session_needed = (args or stubs or near_stubs or before or tables or data_segment is not None
                       or any("@" in text or text.strip().lower().startswith("ds:") for text in texts))
     if not session_needed:
         result = backend.run(RoutineRequest(address, registers=regs, writes=writes, reads=reads, far=far,
@@ -620,9 +621,13 @@ def call_report(export: Path, address: str, *, far: bool = False, regs: dict | N
         resolved = session.resolve(where)
         return {"segment": resolved.segment, "offset": resolved.offset, "linear": resolved.linear}
 
-    return {"architecture": "x86", "address": place(result.address), "registers": result.registers,
-            "data_segment": session.data_segment,
-            "memory": [{"address": place(where), "data": session.read(where, size).hex()} for where, size in reads]}
+    report = {"architecture": "x86", "address": place(result.address), "registers": result.registers,
+              "data_segment": session.data_segment,
+              "memory": [{"address": place(where), "data": session.read(where, size).hex()} for where, size in reads]}
+    if tables:
+        report["tables"] = [session.decode(where, fields, count=count, stride=stride)
+                            for where, fields, count, stride in tables]
+    return report
 
 
 def _call(args: argparse.Namespace) -> None:
@@ -646,11 +651,12 @@ def _call(args: argparse.Namespace) -> None:
         stubs = [_stub(text) for text in args.stub]
         near_stubs = [_stub(text) for text in args.near_stub]
         data_segment = int(args.ds, 16) if args.ds is not None else None
+        tables = [(where, fields, _number(count, 10), None) for where, fields, count in args.decode]
     except ValueError as error:
         raise EmulatorError(str(error)) from error
     report = call_report(args.export, args.address, far=args.far, regs=regs, writes=writes, reads=reads, limit=limit,
                          ivt_interrupts=ivt_interrupts, args=stack_args, stubs=stubs, near_stubs=near_stubs,
-                         before=tuple(args.before), data_segment=data_segment)
+                         before=tuple(args.before), data_segment=data_segment, tables=tables)
     if args.json:
         report.pop("architecture")
         print(json.dumps(report))
@@ -666,6 +672,8 @@ def _call(args: argparse.Namespace) -> None:
         where = row["address"]
         text = f"{where['segment']:04x}:{where['offset']:04x}" if "segment" in where else where["address"]
         print(f"{text}  {row['data']}")
+    for table in report.get("tables", []):
+        _print_table(table)
 
 
 def _fixture(args: argparse.Namespace) -> int:
@@ -1102,7 +1110,10 @@ def _decode(args: argparse.Namespace) -> None:
     if args.json:
         print(json.dumps(report))
         return
+    _print_table(report)
 
+
+def _print_table(report: dict) -> None:
     def show(value) -> str:
         if isinstance(value, dict):
             return value["unit_address"] or value["pointer"]
@@ -1881,6 +1892,8 @@ def main(argv: list[str] | None = None) -> int:
                              help="skip the near routine at ADDR the same way")
     call_parser.add_argument("--before", action="append", default=[], metavar="ADDR",
                              help="first call this far routine without arguments, such as an initializer (repeatable)")
+    call_parser.add_argument("--decode", nargs=3, action="append", default=[], metavar=("ADDR", "FIELDS", "COUNT"),
+                             help="after the return, decode COUNT records of FIELDS at ADDR (as retrore decode)")
     call_parser.add_argument("--ds", metavar="HEX",
                              help="data segment for DS, ES and ds:OFFSET addresses (default: from the map, or Turbo "
                                   "Pascal's from its startup)")

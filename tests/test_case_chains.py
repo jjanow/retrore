@@ -6,7 +6,7 @@ from retrore.case_chains import CaseChainError, read_case_chain
 from retrore.cli import main
 from retrore.mcp import call_tool
 
-_SHORT = {"je": 0x74, "jne": 0x75, "jb": 0x72, "jbe": 0x76, "ja": 0x77, "jl": 0x7C, "jmp": 0xEB}
+_SHORT = {"je": 0x74, "jne": 0x75, "jb": 0x72, "jbe": 0x76, "ja": 0x77, "jl": 0x7C, "jg": 0x7F, "jmp": 0xEB}
 
 
 def _assemble(*items):
@@ -141,3 +141,17 @@ def test_pool_of_radiance_dispatcher_session_and_tables(tmp_path, capsys):
     session.call("GAME.OVR@2a42b")
     pointers = [session.pointer(f"ds:{0x6B84 + 4 * index:x}") for index in range(68)]
     assert all(pointer.segment for pointer in pointers) and len(set(pointers)) > 30
+
+
+def test_zero_test_takes_signed_jumps_and_far_first_calls(tmp_path):
+    code, labels = _assemble(
+        bytes.fromhex("0a c0"), ("jg", "positive"),  # or al,al / jg: al > 0 signed
+        ("je", "zero"),
+        ("label", "negative"), bytes.fromhex("9a 3412 0000"), b"\xc3",  # call far 0000:1234
+        ("label", "positive"), b"\xc3",
+        ("label", "zero"), b"\xc3")
+    report = read_case_chain(_export(tmp_path, code), "root:0")
+    rows, default = _table(report)
+    assert rows == {f"root:{labels['positive']:04x}": [[1, 0x7F]], f"root:{labels['zero']:04x}": [[0, 0]]}
+    assert default == f"root:{labels['negative']:04x}" and report["default"]["values"] == [[0x80, 0xFF]]
+    assert report["default"]["first_call"]["linear"] == 0x1234

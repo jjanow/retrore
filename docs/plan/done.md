@@ -66,7 +66,7 @@ in a fragmented member maps to its precise offset in the original floppy image.
 
 ### DOS-4 · Oracle and pairing tools
 
-Feedback from an agent working on two Turbo Pascal 6 games that share an engine (2026-12-12). Its own
+Requested on 2026-12-12 from work on two Turbo Pascal 6 games that share an engine. That project's
 scripts re-implemented what retrore lacked: a persistent unicorn harness with Pascal stack arguments
 and `retf N` traps, used by about 60 oracle scripts (the EXEPACK expansion in it was incidental,
 since `retrore load` already expands EXEPACK); a file offset converter; a cross-project routine pairer;
@@ -84,6 +84,5 @@ Checks (opt-in data, nothing committed): the Session port of an after-combat sum
 output byte-identical to the original harness (192 cases, 960 logged calls), and a table-building
 routine left the same 68 far pointers. `case-chain` read both games' script-opcode dispatchers as
 0x00–0x3D and 0x00–0x40, each without 0x1F, matching the project's notes. `compare` went from 182
-to 647 pairs; 628 appear in the project's hand-checked ledger and all agree, the rest are runtime
-symbols the ledger leaves out. Synthetic tests cover each tool.
+to 647 pairs (details and caveats in [validation](../validation.md)). Synthetic tests cover each tool.
 

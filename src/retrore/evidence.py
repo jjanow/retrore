@@ -293,16 +293,29 @@ class ExportEvidence:
 
 
 def file_matches(image: "ExportEvidence", source: str, offset: int) -> list[tuple[ImageUnit, int]]:
-    """Units and unit offsets loaded from `offset` in the input file or disk member named `source`."""
+    """Units and unit offsets loaded from `offset` in the input file, disk image, or disk member named `source`.
+
+    A disk member's name selects offsets inside the member; a disk image's name selects offsets inside the
+    image (the container spans), never member offsets.
+    """
     wanted = source.casefold()
+
+    def named(name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        name = name.casefold()
+        return wanted in (name, name.replace("\\", "/").rsplit("/", 1)[-1])
+
     found = []
     for unit in image.units:
         file = image.file_source(unit)
-        names = {name.casefold() for name in (file["source"], file["member"]) if isinstance(name, str)}
-        names |= {name.replace("\\", "/").rsplit("/", 1)[-1] for name in names}
-        if wanted not in names:
+        if file["member"] is not None and named(file["member"]) and file["offset_kind"] == "member":
+            spans = image.file_spans(unit)
+        elif named(file["source"]):
+            spans = image.file_spans(unit, container=file["offset_kind"] == "member")
+        else:
             continue
-        for span in image.file_spans(unit):
+        for span in spans:
             displacement = offset - span["file_offset"]
             if 0 <= displacement < span["size"]:
                 found.append((unit, span["offset"] + displacement))

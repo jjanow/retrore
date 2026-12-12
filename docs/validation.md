@@ -43,6 +43,16 @@ outside the repository. See the [roadmap](../PLAN.md) for current deliverables.
   The heap probe verifies that a tile reader's instruction has file provenance while the heap
   address exists only at runtime.
   [Segment checks](../tests/test_segments.py) · [Playthrough and heap checks](../tests/test_phantasie_iii_dungeon.py)
+- Pool of Radiance and Curse of the Azure Bonds DOS v1.3 (2026-12-12, DOS-4). `case-chain` reads the
+  script-opcode dispatchers (`GAME.OVR` offsets `0x3c73` and `0x3cab`) as opcodes 0x00–0x3D and
+  0x00–0x40, each without 0x1F. A `Session` port of an after-combat summary oracle (Pascal longint
+  arguments, three stubbed routines) wrote output byte-identical to the project's own unicorn harness
+  for 192 cases, and a table builder left the same 68 far pointers. `compare` on the two games went from
+  182 to 647 pairs. 628 of them appear in that project's routine ledger and all agree; the rest are
+  runtime symbols the ledger leaves out. The ledger comes from a matcher that uses the same kinds of
+  signals, and the 0.25 placement bound in `unit_order` was set after the one pair that disagreed, so
+  this is a consistency check rather than independent proof.
+  [Opt-in dispatcher and session checks](../tests/test_case_chains.py)
 
 ## Runtime signature validation
 

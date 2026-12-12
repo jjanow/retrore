@@ -213,7 +213,8 @@ class _Reader:
             if name == "cmp":
                 flags = ("compare", instruction.operands[1].imm & self.mask, bias)
             elif name in ("or", "test", "and"):
-                flags = ("zero", 0, bias)
+                # r OR r, r AND r and TEST r,r clear CF and OF and set ZF and SF from r: a compare with 0.
+                flags = ("compare", 0, bias)
             elif name == "sub":
                 # sub sets the flags of comparing the value before the subtraction with the amount.
                 amount = instruction.operands[1].imm & self.mask
@@ -291,11 +292,12 @@ def read_case_chain(export: Path, address: str, *, limit: int | None = None) -> 
         if calls:
             call = calls[0]
             operand = call.operands[0]
-            if operand.type == X86_OP_IMM:
-                row["first_call"] = where(operand.imm & 0xFFFF)
-            elif call.mnemonic == "lcall" and len(call.operands) == 2:
-                far_segment, far_offset = (operand.imm & 0xFFFF for operand in call.operands)
+            if call.mnemonic == "lcall" and len(call.operands) == 2 and \
+                    all(item.type == X86_OP_IMM for item in call.operands):
+                far_segment, far_offset = (item.imm & 0xFFFF for item in call.operands)
                 row["first_call"] = locate(program, units, far_segment * 16 + far_offset)
+            elif call.mnemonic == "call" and operand.type == X86_OP_IMM:
+                row["first_call"] = where(operand.imm & 0xFFFF)
             else:
                 row["first_call"] = {"instruction": f"{call.mnemonic} {call.op_str}"}
         rows.append(row)

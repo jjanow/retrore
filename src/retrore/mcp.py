@@ -317,6 +317,13 @@ def _call_tool() -> dict:
                 "before": {**_STRINGS, "description": "far routines to call first without arguments"},
                 "data_segment": {"type": "string", "pattern": "^[0-9a-fA-F]{1,4}$",
                                  "description": "data segment override (hex)"},
+                "decode": {"type": "array", "items": {
+                    "type": "object", "required": ["address", "fields"], "additionalProperties": False,
+                    "properties": {"address": {"type": "string", "minLength": 1},
+                                   "fields": {"type": "string", "minLength": 1, "description": FIELD_HELP},
+                                   "count": {"type": "integer", "minimum": 1},
+                                   "stride": {"type": "integer", "minimum": 1}}},
+                           "description": "tables to decode from memory after the return, as the decode tool"},
                 "ivt_interrupts": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 255},
                                    "description": "INT vectors dispatched through the interrupt vector table"},
                 "limit": {"type": "integer", "minimum": 1, "description": "maximum instructions"},
@@ -360,12 +367,22 @@ def _call_routine(arguments: dict) -> dict:
         data_segment = int(segment, 16) if segment is not None else None
     except ValueError as error:
         raise InvalidArguments(str(error)) from error
+    tables = arguments.get("decode", [])
+    if not isinstance(tables, list) or any(
+            not isinstance(row, dict) or row.keys() - {"address", "fields", "count", "stride"}
+            or not isinstance(row.get("address"), str) or not isinstance(row.get("fields"), str)
+            or any(key in row and type(row[key]) is not int for key in ("count", "stride")) for row in tables):
+        raise InvalidArguments("decode must be an array of {address, fields, count, stride} objects")
     limit = _optional(arguments, "limit", int)
-    return call_report(export, address, far=bool(_optional(arguments, "far", bool)), regs=regs, writes=writes,
-                       reads=reads, limit=DEFAULT_INSTRUCTION_LIMIT if limit is None else limit,
-                       ivt_interrupts=tuple(words("ivt_interrupts", 0xFF)), args=tuple(words("args", 0xFFFF)),
-                       stubs=stubs, near_stubs=near_stubs, before=tuple(strings("before")),
-                       data_segment=data_segment)
+    report = call_report(export, address, far=bool(_optional(arguments, "far", bool)), regs=regs, writes=writes,
+                         reads=reads, limit=DEFAULT_INSTRUCTION_LIMIT if limit is None else limit,
+                         ivt_interrupts=tuple(words("ivt_interrupts", 0xFF)), args=tuple(words("args", 0xFFFF)),
+                         stubs=stubs, near_stubs=near_stubs, before=tuple(strings("before")),
+                         data_segment=data_segment,
+                         tables=[(row["address"], row["fields"], row.get("count", 1), row.get("stride"))
+                                 for row in tables])
+    report.pop("architecture")  # As `retrore call --json` prints it.
+    return report
 
 
 def _decode_tool() -> dict:

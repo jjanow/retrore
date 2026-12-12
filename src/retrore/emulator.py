@@ -444,6 +444,25 @@ class Session:
         target = self.resolve(target)
         self.write(address, pack("<HH", target.offset, target.segment))
 
+    def place(self, linear: int) -> dict:
+        """Describe a linear address with its unit address when an exported unit covers it."""
+        from .image import image_units
+        from .search import locate
+        if not hasattr(self, "_units"):
+            self._units = image_units(self.emulator._map, len(self.emulator._image))
+        return locate(self.emulator._map, self._units, linear)
+
+    def decode(self, address: AddressInput | int, fields: str, *, count: int = 1, stride: int | None = None) -> dict:
+        """Decode typed records from live memory, with the field syntax of `retrore decode`."""
+        from .decode import check_table, decode_records, parse_fields, table_report
+        layout = parse_fields(fields)
+        stride = check_table(layout, count, stride)
+        start = self.resolve(address)
+        Emulator._check_span(start, stride * (count - 1) + sum(width for _, _, width in layout))
+        rows = decode_records(lambda linear, size: bytes(self.uc.mem_read(linear, size)), start.linear, layout,
+                              count, stride, ds=self.data_segment, place=self.place)
+        return table_report(self.place(start.linear), layout, count, stride, self.data_segment, rows)
+
     def alloc(self, size: int) -> Address:
         """Zeroed, paragraph-aligned memory from the session heap."""
         if type(size) is not int or size < 0:

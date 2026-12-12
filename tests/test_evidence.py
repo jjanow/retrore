@@ -681,3 +681,41 @@ def test_file_offset_addresses(tmp_path, capsys):
         "matches"][0]
     assert main(["where-is", "--export", str(export), "--bytes", "4f4b", "--file-offsets"]) == 0
     assert "GAME.OVR@12" in capsys.readouterr().out
+    text = call_tool("where_is", {"export": str(export), "string": "OK", "file_offsets": True})["structuredContent"]
+    assert text["matches"][0]["file"]["offset"] == 0x12
+
+
+def test_annotation_transfer_skips_pairs_placed_by_position(tmp_path, capsys):
+    annotations, comparison = tmp_path / "notes.json", tmp_path / "comparison.json"
+    annotations.write_text(json.dumps({"version": 1, "language": "x86", "sha256": "before", "annotations": [
+        {"kind": "function_name", "unit": "root", "offset": offset, "value": f"name_{offset}"}
+        for offset in (16, 32, 48)]}), encoding="utf-8")
+    comparison.write_text(json.dumps({
+        "comparison_version": 1, "before": {"language": "x86", "sha256": "before"},
+        "after": {"language": "x86", "sha256": "after"},
+        "matches": [{"before": {"unit": "root", "offset": offset}, "after": {"unit": "root", "offset": offset + 1},
+                     "status": "same_body", "matched_by": signal}
+                    for offset, signal in ((16, "normalized_instructions"), (32, "aligned_calls"),
+                                           (48, "unit_order"))],
+    }), encoding="utf-8")
+    assert main(["annotations", "transfer", str(annotations), str(comparison), "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert [row["offset"] for row in report["annotations"]] == [17]
+    assert {row["offset"]: row["reason"] for row in report["transfer"]["skipped"]} == {
+        32: "function_match_requires_review", 48: "function_match_requires_review"}
+
+
+def test_file_addresses_tell_disk_images_from_members(tmp_path):
+    program = {"format": "C64_PRG", "program": "disk", "units": [
+        {"name": "code", "linear": 0x1000, "image_offset": 0, "size": 4, "file_size": 4,
+         "source": "game.d64", "disk_file": "code", "file_spans": [
+             {"offset": 0, "file_offset": 0x10, "size": 2}, {"offset": 2, "file_offset": 0x20, "size": 2}]},
+    ]}
+    (tmp_path / "map.json").write_text(json.dumps(program), encoding="utf-8")
+    (tmp_path / "image.bin").write_bytes(b"abcd")
+    assert evidence.expand_file_address(tmp_path, "CODE@21") == "code:0003"
+    with pytest.raises(evidence.EvidenceError, match="no exported unit"):
+        evidence.expand_file_address(tmp_path, "game.d64@21")  # a member offset is not an image offset
+    program["units"][0]["container_spans"] = [{"offset": 0, "file_offset": 0x4010, "size": 4}]
+    (tmp_path / "map.json").write_text(json.dumps(program), encoding="utf-8")
+    assert evidence.expand_file_address(tmp_path, "game.d64@4012") == "code:0002"
