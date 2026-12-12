@@ -317,7 +317,8 @@ def test_stopping_a_daemon_cancels_its_request_and_cleans_up(fake):
     daemon, jvm = started["pid"], fake.worker_pid()
     runtime = worker.runtime_dir()
     endpoint = ".sock" if worker.transport() == "unix" else ".addr"
-    assert sorted(path.suffix for path in runtime.iterdir()) == sorted([".lock", ".log", endpoint])
+    assert sorted(path.suffix for path in runtime.iterdir()) == sorted([".json", ".lock", ".log", endpoint])
+    assert (runtime / f"proc-{daemon}.json").is_file()  # the record `retrore doctor` reads
     outcome = {}
 
     def slow_query() -> None:

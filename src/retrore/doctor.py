@@ -299,7 +299,8 @@ def _java_major(output: str) -> int | None:
     return int(match.group(2) or 0) if major == 1 else major
 
 
-def check_java(properties: dict, run: Run = _run) -> dict:
+def check_java(properties: dict, run: Run | None = None) -> dict:
+    run = run or _run
     minimum = properties.get("application.java.min")
     needed = int(minimum) if minimum and minimum.isdigit() else None
     install = f"install JDK {needed} or newer" if needed else "install a JDK supported by your Ghidra"
@@ -349,8 +350,9 @@ def _checkout(repo: Path | None, run: Run) -> Path | None:
     return None
 
 
-def check_deployment(repo: Path | None = None, deploy_dir: Path | None = None, run: Run = _run) -> dict:
+def check_deployment(repo: Path | None = None, deploy_dir: Path | None = None, run: Run | None = None) -> dict:
     """Compare the commit tools/deploy.sh last installed with the branch it deploys."""
+    run = run or _run
     directory = _deploy_dir(deploy_dir)
     try:
         deployed = (directory / "COMMIT").read_text(encoding="utf-8").strip()
@@ -460,7 +462,7 @@ def summarize(checks: list[dict]) -> dict:
 
 
 def diagnose(*, offline: bool = False, repo: Path | None = None, deploy_dir: Path | None = None,
-             fetch: Fetch | None = None, run: Run = _run, records: list[dict] | None = None,
+             fetch: Fetch | None = None, run: Run | None = None, records: list[dict] | None = None,
              installed: dict | None = None) -> dict:
     """Run every check and return the report."""
     installed = installed or installed_identity()
