@@ -12,7 +12,7 @@ Deliverable IDs never change (grep `^### DOS-1` here). Links are repointed for t
 | DOS-3 | [Measure the cost of the DOS-1 answer](../benchmarks.md#static-overlay-call-dos-3) | Complete | DOS-1 |
 | X1-1 | [Export X1turbo banked memory and device ports](../../README.md#x1turbo-memory-banks-and-devices) | Complete | None |
 | PC98-1 | [Catalog and load PC-98 FAT12 members with byte provenance](../../README.md#nec-pc-98-loader) | Complete | None |
-| DOS-4 | [Oracle and pairing tools from Gold Box feedback](#dos-4--oracle-and-pairing-tools) | Complete | None |
+| DOS-4 | [Oracle and pairing tools from Gold Box feedback](#dos-4--oracle-and-pairing-tools) | Complete (1.2.0) | None |
 
 ### DOS-1 · Static cross-overlay call
 

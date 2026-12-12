@@ -12,8 +12,10 @@ no step waiting on the agent.
 
 1. Release steps: no local full Ghidra suite before a release. Locally run the default suite and the Ghidra
    tests for changed areas (as during development); CI owns the full run on the tested wheel.
-2. Parallel tests with `pytest-xdist` (6 to 8 workers here, 4 on GitHub runners). Mark tests that share
-   state (worker, MCP, fixed ports) to run serially; prove isolation with two runs in random order.
+2. Parallel tests with `pytest-xdist` (6 to 8 workers here, 4 on GitHub runners). Trial 2026-12-12: the full
+   suite with Ghidra, `-n 8`, passed first time (610 passed, 95 skipped) in 9 min 23 s against 24 min 56 s
+   serial. Left: add `pytest-xdist` to the CI install and `-n auto` to the workflow; a second run with a
+   different worker split before relying on it; mark any test that turns out to share state as serial.
 3. Share Ghidra imports per test file (module-scoped fixtures) in the import-heavy files: `test_targets`,
    `test_x68k`, `test_amiga`, `test_evidence`, `test_trace`. Three files already do this.
 4. Release tiers in CI: the full suite once, on Linux, in parallel; on Windows, only a wheel smoke test (install,
