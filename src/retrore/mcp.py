@@ -20,7 +20,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import IO
 
-from . import worker
+from . import doctor, worker
 from .annotations import COMMENT_TYPES, MAX_EDITS, annotate
 from .cli import (
     HANDLED_ERRORS, _assignment, _export_image, _hex_segment, _number, _overlay_segments, _runtime_loads, _stub,
@@ -331,6 +331,40 @@ def _call_annotate(arguments: dict) -> dict:
     with _project_session(project):
         return annotate(project, arguments.get("edits"), apply=apply, replace=replace, program=program,
                         timeout=timeout)
+
+
+def _doctor_tool() -> dict:
+    return {
+        "name": "doctor",
+        "title": "retrore doctor",
+        "description": "Check this retrore installation, as `retrore doctor --json` does: Python dependencies, "
+                       "GHIDRA_HOME and Java, the deployed commit, MCP servers and workers running older code "
+                       "than the installed version, and optionally the latest GitHub release. Each check has a "
+                       "status (ok, warn, error, skipped), a detail, and a fix when it is not ok.",
+        "inputSchema": {
+            "$schema": DIALECT,
+            "type": "object",
+            "properties": {
+                "offline": {"type": "boolean",
+                            "description": "skip the latest-release request to GitHub (default true)"},
+                "repo": {"type": "string", "minLength": 1,
+                         "description": "retrore checkout to compare the deployment with (default: the server's "
+                                        "working directory)"},
+            },
+            "additionalProperties": False,
+        },
+    }
+
+
+def _call_doctor(arguments: dict) -> dict:
+    unknown = arguments.keys() - {"offline", "repo"}
+    if unknown:
+        raise InvalidArguments(f"unsupported options for doctor: {', '.join(sorted(unknown))}")
+    offline = arguments.get("offline", True)
+    if type(offline) is not bool:
+        raise InvalidArguments("offline must be a boolean")
+    repo = _optional(arguments, "repo", str)
+    return doctor.diagnose(offline=offline, repo=Path(repo) if repo else None)
 
 
 def _call_case_chain(arguments: dict) -> dict:
@@ -674,13 +708,15 @@ def _call_program(command: str, arguments: dict) -> dict:
 def tools() -> list[dict]:
     """Return every tool definition in a stable order."""
     definitions = query_definitions()
-    reserved = {"batch", "annotate", "compare", "case_chain", "call", "decode", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
+    reserved = {"batch", "annotate", "compare", "case_chain", "call", "decode", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS,
+                "doctor"} & definitions.keys()
     if reserved:
         raise RuntimeError(f"query names collide with adapter tools: {', '.join(sorted(reserved))}")
     document = query_schema()
     return [*(_query_tool(command, definition, document) for command, definition in definitions.items()),
             _batch_tool(document), _annotate_tool(), _compare_tool(), _where_is_tool(), _case_chain_tool(), _call_tool(), _decode_tool(), _relocations_tool(), _lookup_tool(),
-            *map(_evidence_tool, _EXPORT_EVIDENCE), *map(_program_tool, _PROGRAM_TOOLS)]
+            *map(_evidence_tool, _EXPORT_EVIDENCE), *map(_program_tool, _PROGRAM_TOOLS),
+            _doctor_tool()]
 
 
 def _project(arguments: dict) -> Path:
@@ -850,6 +886,8 @@ def call_tool(name: str, arguments: dict) -> dict:
         run = _call_decode
     elif name == "lookup":
         run = _call_lookup
+    elif name == "doctor":
+        run = _call_doctor
     elif name in _EXPORT_EVIDENCE:
         def run(arguments: dict) -> dict:
             return _call_evidence(name, arguments)
@@ -878,6 +916,8 @@ class Server:
         # Cancellation events of tool calls in progress, by request id.
         self.calls: dict[object, threading.Event] = {}
         self._calls_guard = threading.Lock()
+        # Notes once in a tool reply when a newer retrore is installed than this server runs.
+        self.updates = doctor.UpdateWatch()
 
     def begin_call(self, identifier: object) -> threading.Event | None:
         """Register a tool call in progress, or return None if its id is already in use."""
@@ -952,6 +992,8 @@ class Server:
                 result = call_tool(name, arguments)
             except UnknownTool:
                 raise _RpcError(INVALID_PARAMS, f"Unknown tool: {name}") from None
+            if note := self.updates.note():
+                result = {**result, "content": [*result["content"], {"type": "text", "text": note}]}
         else:
             raise _RpcError(METHOD_NOT_FOUND, f"Method not found: {method}")
         if modern or method == "server/discover":
@@ -1010,6 +1052,7 @@ def serve(stdin: IO[bytes] | None = None, stdout: IO[str] | None = None,
     calls (see retrore.worker); it stops after the idle timeout and when the server exits.
     """
     with contextlib.ExitStack() as stack:
+        stack.enter_context(doctor.process_record("mcp"))  # lets `retrore doctor` find servers on older code
         if use_worker:
             stack.enter_context(worker.hosting("mcp"))
             stack.enter_context(_exit_on_termination())

@@ -1818,6 +1818,11 @@ def main(argv: list[str] | None = None) -> int:
     mcp_parser.add_argument("--json", action="store_true", help="accepted for consistency; output is always JSON-RPC")
     mcp_parser.add_argument("--no-worker", action="store_true",
                             help="launch Ghidra for every call instead of keeping a worker per project")
+    doctor_parser = commands.add_parser("doctor", help="check the installation and find servers running older code")
+    doctor_parser.add_argument("--offline", action="store_true", help="skip the latest-release check on GitHub")
+    doctor_parser.add_argument("--repo", metavar="CHECKOUT", type=Path,
+                               help="retrore checkout to compare the deployment with (default: the working directory)")
+    doctor_parser.add_argument("--json", action="store_true", help="print JSON")
     worker_parser = commands.add_parser("worker", help="keep a Ghidra project open for consecutive queries")
     worker_commands = worker_parser.add_subparsers(dest="worker_command", required=True)
     worker_start = worker_commands.add_parser("start", help="start a background worker for a project")
@@ -1990,6 +1995,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "mcp":
         from .mcp import serve  # The adapter imports this module.
         return serve(use_worker=not args.no_worker)
+    if args.command == "doctor":
+        from . import doctor
+        report = doctor.diagnose(offline=args.offline, repo=args.repo)
+        print(json.dumps(report) if args.json else doctor.format_text(report))
+        return doctor.exit_status(report)
     try:
         if args.command == "members":
             report = inspect_members(args.program, args.format, args.apple2_disk_order, args.overlay,

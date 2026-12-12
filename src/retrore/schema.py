@@ -104,6 +104,55 @@ def error_schema() -> dict:
     }
 
 
+def doctor_schema() -> dict:
+    """The JSON `retrore doctor --json` prints and the MCP doctor tool returns."""
+    process = {
+        "type": "object",
+        "properties": {
+            "pid": {"type": "integer"}, "version": {"type": "string"}, "started": {"type": ["number", "null"]},
+            "project": {"type": ["string", "null"]}, "location": {"type": ["string", "null"]},
+            "stale": {"type": "boolean"}, "current": {"type": "boolean"},
+        },
+        "required": ["pid", "version", "stale", "current"],
+    }
+    check = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "status": {"enum": ["ok", "warn", "error", "skipped"]},
+            "detail": {"type": "string"},
+            "fix": {"type": "string", "description": "present when status is warn or error"},
+            "processes": {"type": "array", "items": process},
+            "latest": {"type": "string", "description": "the latest GitHub release, on the release check"},
+        },
+        "required": ["name", "status", "detail"],
+    }
+    count = {"type": "integer", "minimum": 0}
+    return {
+        "title": "doctor report",
+        "description": "installation checks; the command exits 1 only when a check is error",
+        "type": "object",
+        "properties": {
+            "contract": {"const": CONTRACT_VERSION},
+            "installed": {
+                "type": "object",
+                "properties": {"version": {"type": "string"}, "commit": {"type": ["string", "null"]},
+                               "location": {"type": ["string", "null"]}},
+                "required": ["version", "commit", "location"],
+            },
+            "checks": {"type": "array", "minItems": 1, "items": check},
+            "summary": {
+                "type": "object",
+                "properties": {"status": {"enum": ["ok", "warn", "error"]}, "ok": count, "warn": count,
+                               "error": count, "skipped": count},
+                "required": ["status", "ok", "warn", "error", "skipped"],
+                "additionalProperties": False,
+            },
+        },
+        "required": ["contract", "installed", "checks", "summary"],
+    }
+
+
 def query_schema() -> dict:
     """Return the complete JSON Schema document for query requests, batches, and errors."""
     definitions = query_definitions()
@@ -131,6 +180,7 @@ def query_schema() -> dict:
         },
         "required": ["contract", "error"],
     }
+    defs["doctor_report"] = doctor_schema()
     return {
         "$schema": DIALECT,
         "$id": SCHEMA_ID,
