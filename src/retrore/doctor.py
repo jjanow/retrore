@@ -41,6 +41,7 @@ FETCH_TIMEOUT = 3.0  # seconds for the GitHub request
 COMMAND_TIMEOUT = 10.0  # seconds for `java -version` and git
 DEPLOY_DIR = Path("~/.local/share/retrore")  # tools/deploy.sh's default; RETRORE_DEPLOY_DIR overrides it
 PYTHON_MINIMUM = (3, 12)
+UNKNOWN = "0+unknown"  # the version when no retrore metadata is installed
 
 Fetch = Callable[[str, float], object]
 Run = Callable[[list[str]], str | None]
@@ -50,8 +51,15 @@ Run = Callable[[list[str]], str | None]
 
 def _metadata_dir(location: Path) -> Path | None:
     """The newest retrore dist-info directory in a site directory. Reinstalls replace it."""
-    found = [path for path in location.glob("retrore-*.dist-info") if path.is_dir()]
-    return max(found, key=lambda path: path.stat().st_mtime_ns) if found else None
+    found = []
+    try:
+        for path in location.glob("retrore-*.dist-info"):
+            with contextlib.suppress(OSError):  # pip may be replacing it right now
+                if path.is_dir():
+                    found.append((path.stat().st_mtime_ns, path))
+    except OSError:
+        return None
+    return max(found)[1] if found else None
 
 
 def _site() -> Path | None:
@@ -67,7 +75,7 @@ def installed_identity(location: Path | str | None = None) -> dict:
     location defaults to the site directory this process imported retrore's metadata from.
     """
     site = Path(location) if location is not None else _site()
-    identity = {"version": "0+unknown", "commit": None, "installed": None, "editable": False,
+    identity = {"version": UNKNOWN, "commit": None, "installed": None, "editable": False,
                 "location": str(site) if site else None}
     metadata = _metadata_dir(site) if site else None
     if metadata is None:
@@ -93,8 +101,10 @@ def installed_identity(location: Path | str | None = None) -> dict:
 
 
 def stale(running: dict, installed: dict) -> bool | None:
-    """Whether code started from `running` is older than `installed`; None for another installation."""
-    if running.get("location") != installed.get("location"):
+    """Whether code started from `running` is older than `installed`.
+
+    None when they are different installations, or nothing readable is installed, as while pip reinstalls."""
+    if running.get("location") != installed.get("location") or installed.get("version") == UNKNOWN:
         return None
     if running.get("version") != installed.get("version"):
         return True
@@ -379,12 +389,17 @@ def check_processes(installed: dict, records: list[dict] | None = None) -> list[
     """One check for MCP servers and one for worker daemons."""
     records = running_processes() if records is None else records
     checks = []
+    others: dict[str, dict] = {}  # identities of other installations that records name
     for kind, name in (("mcp", "mcp servers"), ("worker", "workers")):
         rows, old = [], []
         for record in records:
             if record.get("kind") != kind:
                 continue
-            verdict = stale(record, installed)
+            location = record.get("location")
+            target = installed
+            if location and location != installed.get("location"):
+                target = others.setdefault(location, installed_identity(location))
+            verdict = stale(record, target)
             row = {"pid": record["pid"], "version": describe(record), "started": record.get("started"),
                    "project": record.get("project"), "location": record.get("location"),
                    "stale": bool(verdict), "current": record["pid"] == os.getpid()}
@@ -401,7 +416,7 @@ def check_processes(installed: dict, records: list[dict] | None = None) -> list[
             continue
         listed = ", ".join(f"{row['pid']}{' (this server)' if row['current'] else ''} on {row['version']}"
                            for row in old)
-        detail = f"{summary}; {len(old)} started from older code than {describe(installed)}: {listed}"
+        detail = f"{summary}; {len(old)} started from older code than is now installed: {listed}"
         if kind == "mcp":
             fix = "reconnect each MCP client so it starts a new server (/mcp in Claude Code)"
         else:
@@ -513,7 +528,10 @@ class UpdateWatch:
             if now - self._checked < self.interval or self.running.get("location") is None:
                 return None
             self._checked = now
-            installed = self._read(self.running["location"])
+            try:
+                installed = self._read(self.running["location"])
+            except Exception:  # noqa: BLE001 - the note must never fail a tool call.
+                return None
             if not stale(self.running, installed) or installed == self._noted:
                 return None
             self._noted = installed

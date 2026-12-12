@@ -117,7 +117,7 @@ def test_register_writes_and_removes_this_process_record():
     remove = doctor.register("worker", Path("/projects/game"), _identity())
     records = doctor.running_processes()
     assert [(record["pid"], record["kind"], record["project"]) for record in records] == [
-        (os.getpid(), "worker", "/projects/game")]
+        (os.getpid(), "worker", str(Path("/projects/game")))]
     assert sorted(path.name for path in directory.glob("proc-*.json")) == [f"proc-{os.getpid()}.json"]
     remove()
     assert doctor.running_processes() == []
@@ -140,7 +140,17 @@ def test_stale_worker_and_mcp_records_get_fixes():
     assert current[1]["status"] == "ok" and "all on the installed code" in current[1]["detail"]
     other = doctor.check_processes(_identity(location="/elsewhere"))
     assert other[0]["status"] == "ok" and "1 from another installation" in other[0]["detail"]
-    assert doctor.check_processes(installed, records=[]) == [
+
+
+def test_records_of_another_installation_are_judged_against_it(tmp_path):
+    deployed = _site(tmp_path / "deployed", commit=COMMIT_B)
+    running = doctor.installed_identity(deployed)
+    _site(deployed, commit=COMMIT_A)  # redeployed after the server started
+    records = [{"pid": os.getppid(), "kind": "mcp", "started": 1.0, **running}]
+    mcp_check, _ = doctor.check_processes(_identity(location="/checkout-venv"), records)
+    assert mcp_check["status"] == "warn" and "1 from another installation" in mcp_check["detail"]
+    assert mcp_check["processes"][0]["stale"] is True
+    assert doctor.check_processes(running, records=[]) == [
         {"name": "mcp servers", "status": "ok", "detail": "none running", "processes": []},
         {"name": "workers", "status": "ok", "detail": "none running", "processes": []},
     ]
@@ -286,8 +296,24 @@ def test_update_watch_notes_once():
     note = watch.note()
     assert "1.2.0 (bbbbbbb) is installed" in note and "still runs 1.2.0 (aaaaaaa)" in note and "/mcp" in note
     assert watch.note() is None
+    # While pip reinstalls, the metadata is missing or unreadable: no note, and no failed tool call.
+    on_disk[0] = _identity(version=doctor.UNKNOWN, commit=None, installed=None)
+    assert watch.note() is None
+
+    def vanished(location):
+        raise FileNotFoundError(location)
+    reading = watch._read
+    watch._read = vanished
+    assert watch.note() is None
+    watch._read = reading
     on_disk[0] = _identity(version="1.3.0")
     assert "1.3.0 (aaaaaaa) is installed" in watch.note()
+
+
+def test_identity_of_a_missing_site_is_unknown_and_never_stale(tmp_path):
+    missing = doctor.installed_identity(tmp_path / "gone")
+    assert missing["version"] == doctor.UNKNOWN
+    assert doctor.stale(_identity(location=str(tmp_path / "gone")), missing) is None
 
 
 def test_mcp_doctor_tool_and_update_note(isolated, monkeypatch):
