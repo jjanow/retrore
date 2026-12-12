@@ -187,7 +187,13 @@ public class RetroreQuery extends GhidraScript {
         Path output = Files.createTempFile("retrore-annotations", ".json");
         try {
             String[] arguments = {mode, output.toString()};
-            if (mode.equals("preview")) {
+            Map<String, Object> document = null;
+            if (mode.equals("edits")) {
+                document = editDocument(request.getAsJsonArray("edits"));
+                input = Files.createTempFile("retrore-annotations-input", ".json");
+                Files.writeString(input, GSON.toJson(document));
+                arguments = new String[] {"preview", input.toString(), output.toString()};
+            } else if (mode.equals("preview")) {
                 input = Files.createTempFile("retrore-annotations-input", ".json");
                 Files.writeString(input, GSON.toJson(request.get("document")));
                 arguments = new String[] {mode, input.toString(), output.toString()};
@@ -196,6 +202,9 @@ public class RetroreQuery extends GhidraScript {
             }
             runScript("RetroreAnnotations.java", arguments);
             var report = (Map<String, Object>) integral(GSON.fromJson(Files.readString(output), Map.class));
+            if (document != null && !report.containsKey("error")) {
+                report.put("document", document);
+            }
             if (mode.equals("export") && request.has("_anchor_bytes") && report.containsKey("annotations")) {
                 var anchors = new HashMap<Address, ByteRange>();
                 for (var item : (List<Map<String, Object>>) report.get("annotations")) {
@@ -217,6 +226,43 @@ public class RetroreQuery extends GhidraScript {
                 Files.deleteIfExists(input);
             }
         }
+    }
+
+    /**
+     * Turn {address, kind, value, comment_type} edits into a version 1 annotation document for this program,
+     * resolving each address the way other queries do and naming it by unit and offset.
+     */
+    private Map<String, Object> editDocument(JsonArray edits) throws Exception {
+        var annotations = new ArrayList<Map<String, Object>>();
+        for (var element : edits) {
+            var edit = element.getAsJsonObject();
+            String text = edit.get("address").getAsString();
+            Address address;
+            try {
+                address = resolve(text);
+            } catch (NumberFormatException error) {
+                throw new IllegalArgumentException("invalid address " + text);
+            }
+            var block = currentProgram.getMemory().getBlock(address);
+            if (block == null) {
+                throw new IllegalArgumentException("address " + text + " is outside every unit");
+            }
+            var row = new LinkedHashMap<String, Object>();
+            row.put("unit", block.getName());
+            row.put("offset", address.subtract(block.getStart()));
+            row.put("kind", edit.get("kind").getAsString());
+            row.put("value", edit.get("value").getAsString());
+            if (edit.has("comment_type")) {
+                row.put("comment_type", edit.get("comment_type").getAsString());
+            }
+            annotations.add(row);
+        }
+        var document = new LinkedHashMap<String, Object>();
+        document.put("version", 1);
+        document.put("language", currentProgram.getLanguageID().toString());
+        document.put("sha256", currentProgram.getExecutableSHA256());
+        document.put("annotations", annotations);
+        return document;
     }
 
     /**

@@ -441,6 +441,58 @@ def test_annotations_preview_conflict_and_round_trip(tmp_path, capsys):
 
 
 @pytest.mark.skipif(not os.environ.get("GHIDRA_HOME"), reason="set GHIDRA_HOME to run the Ghidra integration test")
+def test_annotate_names_and_comments_by_address(tmp_path, capsys):
+    source, export, project = (tmp_path / name for name in ("example.prg", "export", "project"))
+    source.write_bytes(bytes.fromhex("00 c0 a9 07 8d 20 d0 60"))
+    assert main(["load", str(source), "-o", str(export), "--entry", "c000"]) == 0
+    assert main(["ghidra", "import", str(export), str(project)]) == 0, capsys.readouterr().err
+    capsys.readouterr()
+    before = export_annotations(project)
+
+    command = ["annotate", "--project", str(project), "--function", "c000=set_border",
+               "--pre", "c000=Set the ☃ border", "--eol", "c002=border colour", "--json"]
+    assert main(command) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert not preview["applied"] and preview["additions"] == 3 and preview["conflicts"] == 0
+    assert [change["address"] for change in preview["changes"]] == ["c000", "c000", "c002"]
+    assert export_annotations(project) == before
+
+    assert main([*command, "--apply"]) == 0
+    assert json.loads(capsys.readouterr().out)["applied"]
+    decompiled = ghidra.query(project, {"command": "decomp", "address": "c000"})
+    assert decompiled["name"] == "set_border" and "set_border" in decompiled["decompilation"]
+
+    result = call_tool("annotate", {"project": str(project), "apply": True, "edits": [
+        {"address": "c002", "kind": "label", "value": "store_colour"},
+        {"address": "c000", "kind": "comment", "comment_type": "plate", "value": "Border routine"},
+    ]})
+    assert not result["isError"], result
+    assert result["structuredContent"]["applied"] and result["structuredContent"]["additions"] == 2
+
+    after = export_annotations(project)
+    rows = {(row["kind"], row.get("comment_type"), row.get("value")) for row in after["annotations"]}
+    assert {("function_name", None, "set_border"), ("label", None, "store_colour"),
+            ("comment", "PRE", "Set the ☃ border"), ("comment", "EOL", "border colour"),
+            ("comment", "PLATE", "Border routine")} <= rows
+    path = tmp_path / "annotations.json"
+    path.write_text(json.dumps(after), encoding="utf-8")
+    again = import_annotations(project, path)
+    assert again["additions"] == again["conflicts"] == 0
+
+    conflict = call_tool("annotate", {"project": str(project), "apply": True, "edits": [
+        {"address": "c000", "kind": "function", "value": "other_name"},
+        {"address": "c002", "kind": "label", "value": "store_colour"},
+        {"address": "c004", "kind": "comment", "value": "would be added"},
+    ]})["structuredContent"]
+    assert not conflict["applied"] and conflict["conflicts"] == 1 and conflict["additions"] == 1
+    assert conflict["changes"][0]["reason"] == "a manual function name already exists"
+    assert conflict["changes"][1]["status"] == "unchanged"
+    assert export_annotations(project) == after
+    assert main(["annotate", "--project", str(project), "--label", "nowhere:1=x", "--json"]) == 1
+    assert "unknown unit" in json.loads(capsys.readouterr().err)["error"]["message"]
+
+
+@pytest.mark.skipif(not os.environ.get("GHIDRA_HOME"), reason="set GHIDRA_HOME to run the Ghidra integration test")
 def test_annotation_data_types_round_trip(tmp_path, capsys):
     source, export, original, fresh = (tmp_path / name for name in ("demo.prg", "export", "original", "fresh"))
     source.write_bytes(bytes.fromhex("00 c0 a9 07 60"))

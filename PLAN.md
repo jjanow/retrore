@@ -54,11 +54,12 @@ Details in [docs/plan/backlog.md](docs/plan/backlog.md) (grep by ID).
 
 ## Parked lane branches
 
-None.
+- `agent-1`: AGENT-1 built and tested (`retrore annotate`, MCP `annotate`); not merged to `main` yet.
 
 ## Open questions for the user
 
-None.
+- AGENT-1: should `annotate` be able to replace an earlier manual name or comment? Today that is a
+  conflict, as in `annotations import`.
 
 ## Last session
 

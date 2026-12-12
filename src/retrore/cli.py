@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .amiga import HUNK_MAGIC, HunkError, build_hunk_image
-from .annotations import export_annotations, import_annotations, transfer_annotations
+from .annotations import annotate, export_annotations, import_annotations, transfer_annotations
 from .apple2 import DEFAULT_LC, DISK_SUFFIXES, Apple2Error, Apple2Unit, Binary, SectorImage, build_apple2_image
 from .atari8 import (
     ATR_MAGIC, DEFAULT_PORTB, XEX_MAGIC, Atari8Binary, Atari8Error, Atari8Source, AtrImage, Segment, build_atari8_image,
@@ -1661,6 +1661,30 @@ def member_options() -> argparse.ArgumentParser:
     return parser
 
 
+def _annotate_edits(args: argparse.Namespace) -> list[dict]:
+    """Collect annotate edits from a JSON file and the repeatable ADDR=VALUE options, in that order."""
+    edits = []
+    if args.edits is not None:
+        try:
+            edits = json.loads(args.edits.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError) as error:
+            raise GhidraError(f"cannot read edits from {args.edits}: {error}") from error
+        if not isinstance(edits, list):
+            raise GhidraError("the edits file must hold a JSON list")
+    options = [("function", "function", None), ("label", "label", None),
+               *((name, "comment", name) for name in ("plate", "pre", "eol", "post"))]
+    for option, kind, comment_type in options:
+        for text in getattr(args, option):
+            address, separator, value = text.partition("=")
+            if not separator:
+                raise GhidraError(f"--{option} expects ADDR=VALUE, not {text!r}")
+            edits.append({"address": address, "kind": kind, "value": value,
+                          **({"comment_type": comment_type} if comment_type else {})})
+    if not edits:
+        raise GhidraError("give at least one edit (--function, --label, a comment option, or --edits)")
+    return edits
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="retrore", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1750,6 +1774,23 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--timeout", type=_seconds, default=QUERY_TIMEOUT, metavar="SECONDS")
     commands.choices["layout"].add_argument(
         "--replace", action="store_true", help="allow --apply to replace overlapping defined data")
+
+    annotate_parser = commands.add_parser(
+        "annotate", help="name functions and addresses and add comments (preview by default)")
+    annotate_parser.add_argument("--project", type=Path, metavar="PROJECT", required=True)
+    annotate_parser.add_argument("--function", action="append", default=[], metavar="ADDR=NAME",
+                                 help="rename the function that starts at ADDR; repeatable")
+    annotate_parser.add_argument("--label", action="append", default=[], metavar="ADDR=NAME",
+                                 help="add a global label (code or data) at ADDR; repeatable")
+    for comment_type in ("plate", "pre", "eol", "post"):
+        annotate_parser.add_argument(f"--{comment_type}", action="append", default=[], metavar="ADDR=TEXT",
+                                     help=f"add a {comment_type.upper()} comment at ADDR; repeatable")
+    annotate_parser.add_argument("--edits", type=Path, metavar="FILE",
+                                 help="JSON list of {address, kind, value, comment_type} edits")
+    annotate_parser.add_argument("--apply", action="store_true", help="save all changes if there are no conflicts")
+    annotate_parser.add_argument("--program", default="image.bin", metavar="NAME", help="Ghidra program name")
+    annotate_parser.add_argument("--json", action="store_true", help="print JSON")
+    annotate_parser.add_argument("--timeout", type=_seconds, default=QUERY_TIMEOUT, metavar="SECONDS")
 
     compare_parser = commands.add_parser("compare", help="compare functions across two analyzed Ghidra programs")
     for side in ("before", "after"):
@@ -2073,6 +2114,21 @@ def main(argv: list[str] | None = None) -> int:
                 if counts["unpaired_before"] or counts["unpaired_after"]:
                     print("Use --json to review unpaired functions and their candidates.")
             return 0
+        if args.command == "annotate":
+            report = annotate(args.project, _annotate_edits(args), apply=args.apply, program=args.program,
+                              timeout=args.timeout)
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False))
+            else:
+                status = "Applied" if report["applied"] else "Preview"
+                print(f"{status}  {report['additions']} additions  {report['conflicts']} conflicts  "
+                      f"{report['unchanged']} unchanged")
+                for change in report["changes"]:
+                    if change["status"] == "conflict":
+                        print(f"  conflict  {change['address']}  {change['reason']}")
+                if not args.apply and report["additions"] and not report["conflicts"]:
+                    print("Use --apply to save the additions.")
+            return int(bool(args.apply and report["conflicts"]))
         if args.command == "annotations":
             if args.annotations_mode == "transfer":
                 report = transfer_annotations(args.document, args.comparison)

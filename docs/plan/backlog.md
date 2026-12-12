@@ -47,6 +47,10 @@ over the persistent worker, with a preview by default and `--apply`, reporting c
 `annotations import` does. Reuse the annotation document format internally.
 Check: rename a function and add a comment in a synthetic project, then `decomp` shows the new name and
 `annotations export` round-trips it.
+Status 2026-12-12: built on branch `agent-1` (`retrore annotate`, MCP tool `annotate`); the check passes
+(`test_annotate_names_and_comments_by_address`), and a manual run through `retrore mcp` previewed via
+the worker, applied, and `decomp` showed the new name. Open question: allow replacing an earlier name
+or comment (today a conflict, as in `annotations import`)?
 
 ### AGENT-2 · Call path between two routines
 

@@ -68,6 +68,76 @@ def import_annotations(project: Path, document: Path, *, apply: bool = False, pr
         return ghidra._run(project, ["-process", program, "-noanalysis"], *arguments, timeout=timeout)
 
 
+EDIT_KINDS = {"function": "function_name", "label": "label", "comment": "comment"}
+COMMENT_TYPES = ("plate", "pre", "eol", "post", "repeatable")
+MAX_EDITS = 256
+
+
+def _check_edits(edits: object) -> list[dict]:
+    """Validate agent edits and turn them into the annotation document's kinds."""
+    from .queries import ADDRESS_PATTERN
+    if not isinstance(edits, list) or not edits:
+        raise ghidra.GhidraError("edits must be a nonempty list", code="invalid_request")
+    if len(edits) > MAX_EDITS:
+        raise ghidra.GhidraError(f"at most {MAX_EDITS} edits per call", code="invalid_request")
+    rows = []
+    for index, edit in enumerate(edits):
+        where = f"edit {index + 1}"
+        if not isinstance(edit, dict):
+            raise ghidra.GhidraError(f"{where} must be an object", code="invalid_request")
+        kind, address, value = edit.get("kind"), edit.get("address"), edit.get("value")
+        allowed = {"kind", "address", "value"} | ({"comment_type"} if kind == "comment" else set())
+        unknown = edit.keys() - allowed
+        if unknown:
+            raise ghidra.GhidraError(f"{where} has unsupported fields: {', '.join(sorted(unknown))}",
+                                     code="invalid_request")
+        if kind not in EDIT_KINDS:
+            raise ghidra.GhidraError(f"{where} kind must be function, label, or comment", code="invalid_request")
+        if not isinstance(address, str) or not re.fullmatch(ADDRESS_PATTERN, address):
+            raise ghidra.GhidraError(f"{where} needs a hexadecimal unit:offset, seg:off, or flat address",
+                                     code="invalid_request")
+        if not isinstance(value, str) or not value.strip() or "\0" in value:
+            raise ghidra.GhidraError(f"{where} needs a nonempty value", code="invalid_request")
+        row = {"address": address, "kind": EDIT_KINDS[kind], "value": value}
+        if kind == "comment":
+            comment_type = edit.get("comment_type", "pre")
+            if comment_type not in COMMENT_TYPES:
+                raise ghidra.GhidraError(f"{where} comment_type must be one of {', '.join(COMMENT_TYPES)}",
+                                         code="invalid_request")
+            row["comment_type"] = comment_type.upper()
+        elif any(char.isspace() for char in value):
+            raise ghidra.GhidraError(f"{where} name must not contain spaces", code="invalid_request")
+        rows.append(row)
+    return rows
+
+
+def annotate(project: Path, edits: list[dict], *, apply: bool = False, program: str = "image.bin",
+             timeout: float | None = ghidra.QUERY_TIMEOUT) -> dict:
+    """Name functions and addresses and add comments, given by address. Previews unless apply is set.
+
+    The preview resolves the addresses into an annotation document and checks it in the project's worker;
+    apply replays that same document in a writable launch, so the two see identical data.
+    """
+    ghidra._check_program_name(program)
+    request = {"mode": "edits", "edits": _check_edits(edits)}
+    ghidra._require_project(project)
+    report = (ghidra._report(project, "annotations", request, timeout) if program == "image.bin" else
+              ghidra._oneshot(project, "annotations", request, timeout, program=program))
+    document = report.pop("document")
+    if apply and report["conflicts"] == 0 and report["additions"]:
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "annotations.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            worker.stop(project)
+            report = ghidra._run(project, ["-process", program, "-noanalysis"], "RetroreAnnotations.java",
+                                 "apply", str(path), timeout=timeout)
+    elif apply:
+        report["applied"] = report["conflicts"] == 0
+    for change, edit in zip(report["changes"], edits, strict=True):
+        change["address"] = edit["address"]
+    return {"contract": ghidra.CONTRACT_VERSION, **report}
+
+
 def _transfer_storage(storage: dict, offsets: dict) -> dict | None:
     if offsets.get("same") is True:
         return storage

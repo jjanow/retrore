@@ -14,7 +14,7 @@ import pytest
 import retrore
 from retrore.cli import main
 from retrore.errors import CONTRACT_VERSION, HINTS
-from retrore.mcp import tools
+from retrore.mcp import call_tool, tools
 from retrore.queries import QUERIES, QueryError, validate_query
 from retrore.schema import DIALECT, query_schema
 from test_c64 import _disk, _prg
@@ -270,7 +270,7 @@ def test_batch_schema_rejects_invalid_arrays():
 def test_tool_schemas_follow_the_registry():
     document = query_schema()
     listed = {tool["name"]: tool for tool in tools()}
-    assert list(listed) == [*QUERIES, "batch", "compare", "where_is", "case_chain", "call", "decode", "relocations", "lookup", "bytes", "address_map",
+    assert list(listed) == [*QUERIES, "batch", "annotate", "compare", "where_is", "case_chain", "call", "decode", "relocations", "lookup", "bytes", "address_map",
                             "info", "load", "members"]
     for command in QUERIES:
         request, schema = document["$defs"][f"{command}_request"], listed[command]["inputSchema"]
@@ -687,3 +687,26 @@ def test_compare_tool_passes_options_and_checks_arguments(monkeypatch, tmp_path)
     for arguments in ({"before": project}, {"before": project, "after": project, "extra": 1},
                       {"before": project, "after": project, "limit": "5"}):
         assert mcp.call_tool("compare", arguments)["isError"]
+
+
+def test_annotate_tool_checks_edits_before_ghidra(tmp_path):
+    def error(arguments):
+        result = call_tool("annotate", {"project": str(tmp_path / "missing"), **arguments})
+        assert result["isError"]
+        return result["structuredContent"]["error"]
+
+    schema = {tool["name"]: tool["inputSchema"] for tool in tools()}["annotate"]
+    assert schema["required"] == ["project", "edits"]
+    assert not _errors(schema, {"project": "p", "edits": [{"address": "1000:0", "kind": "label", "value": "x"}]}, schema)
+    assert _errors(schema, {"project": "p", "edits": [{"address": "0", "kind": "rename", "value": "x"}]}, schema)
+    assert "nonempty list" in error({"edits": []})["message"]
+    assert "kind must be" in error({"edits": [{"address": "0", "kind": "data", "value": "x"}]})["message"]
+    assert "address" in error({"edits": [{"address": "zz:", "kind": "label", "value": "x"}]})["message"]
+    assert "spaces" in error({"edits": [{"address": "0", "kind": "function", "value": "a b"}]})["message"]
+    assert "comment_type" in error({"edits": [{"address": "0", "kind": "comment", "value": "x",
+                                                "comment_type": "side"}]})["message"]
+    assert "unsupported" in error({"edits": [{"address": "0", "kind": "label", "value": "x",
+                                              "comment_type": "pre"}]})["message"]
+    assert "apply must be" in error({"edits": [{"address": "0", "kind": "label", "value": "x"}], "apply": 1})["message"]
+    missing = error({"edits": [{"address": "0", "kind": "label", "value": "x"}]})
+    assert missing["code"] == "project_not_found"

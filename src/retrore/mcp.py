@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import IO
 
 from . import worker
+from .annotations import COMMENT_TYPES, MAX_EDITS, annotate
 from .cli import (
     HANDLED_ERRORS, _assignment, _export_image, _hex_segment, _number, _overlay_segments, _runtime_loads, _stub,
     build_program, call_report, error_report, member_options, program_options,
@@ -274,6 +275,58 @@ def _case_chain_tool() -> dict:
             "additionalProperties": False,
         },
     }
+
+
+def _annotate_tool() -> dict:
+    edit = {
+        "type": "object",
+        "properties": {
+            "address": {"type": "string", "minLength": 1,
+                        "description": "hexadecimal unit:offset, seg:off, or flat address"},
+            "kind": {"enum": ["function", "label", "comment"],
+                     "description": "function renames the function starting at address; label adds a global "
+                                    "label (code or data); comment adds a comment"},
+            "value": {"type": "string", "minLength": 1, "description": "the name, or the comment text"},
+            "comment_type": {"enum": list(COMMENT_TYPES), "description": "comment placement (default pre)"},
+        },
+        "required": ["address", "kind", "value"],
+        "additionalProperties": False,
+    }
+    return {
+        "name": "annotate",
+        "title": "retrore annotate",
+        "description": "Record what you worked out in the Ghidra project, as `retrore annotate --json` does: "
+                       "rename functions, label code or data, and add plate, pre, end-of-line, or post comments, "
+                       "so later decomp, callers, and context output use the names. Previews by default; set "
+                       "apply to save. Apply saves nothing if any edit conflicts: an existing manual name or a "
+                       "different existing comment, or no function at a function edit's address. Edits already "
+                       "present report as unchanged.",
+        "inputSchema": {
+            "$schema": DIALECT,
+            "type": "object",
+            "properties": {
+                "project": _PROJECT, "program": _PROJECT_PROGRAM,
+                "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS, "items": edit},
+                "apply": {"type": "boolean", "description": "save the edits if none conflicts (default false)"},
+                "timeout": _timeout_schema(f"{QUERY_TIMEOUT:g} seconds"),
+            },
+            "required": ["project", "edits"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _call_annotate(arguments: dict) -> dict:
+    unknown = arguments.keys() - {"project", "program", "edits", "apply", "timeout"}
+    if unknown:
+        raise InvalidArguments(f"unsupported options for annotate: {', '.join(sorted(unknown))}")
+    project, timeout = _project(arguments), _timeout(arguments, QUERY_TIMEOUT)
+    apply = arguments.get("apply", False)
+    if type(apply) is not bool:
+        raise InvalidArguments("apply must be a boolean")
+    program = _optional(arguments, "program", str) or "image.bin"
+    with _project_session(project):
+        return annotate(project, arguments.get("edits"), apply=apply, program=program, timeout=timeout)
 
 
 def _call_case_chain(arguments: dict) -> dict:
@@ -617,12 +670,12 @@ def _call_program(command: str, arguments: dict) -> dict:
 def tools() -> list[dict]:
     """Return every tool definition in a stable order."""
     definitions = query_definitions()
-    reserved = {"batch", "compare", "case_chain", "call", "decode", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
+    reserved = {"batch", "annotate", "compare", "case_chain", "call", "decode", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
     if reserved:
         raise RuntimeError(f"query names collide with adapter tools: {', '.join(sorted(reserved))}")
     document = query_schema()
     return [*(_query_tool(command, definition, document) for command, definition in definitions.items()),
-            _batch_tool(document), _compare_tool(), _where_is_tool(), _case_chain_tool(), _call_tool(), _decode_tool(), _relocations_tool(), _lookup_tool(),
+            _batch_tool(document), _annotate_tool(), _compare_tool(), _where_is_tool(), _case_chain_tool(), _call_tool(), _decode_tool(), _relocations_tool(), _lookup_tool(),
             *map(_evidence_tool, _EXPORT_EVIDENCE), *map(_program_tool, _PROGRAM_TOOLS)]
 
 
@@ -777,6 +830,8 @@ def call_tool(name: str, arguments: dict) -> dict:
     """Run a tool and return an MCP CallToolResult. Unknown tool names raise UnknownTool."""
     if name == "batch":
         run = _call_batch
+    elif name == "annotate":
+        run = _call_annotate
     elif name == "where_is":
         run = _call_where_is
     elif name == "relocations":
