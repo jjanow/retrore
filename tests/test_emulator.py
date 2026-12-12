@@ -139,3 +139,58 @@ def test_unhandled_io_and_nonreturning_routines_fail(code, error, capsys):
     with pytest.raises(EmulatorError, match=error):
         _emulator(code).call("root:0", limit=5)
     assert not capsys.readouterr().err
+
+
+def _session_program():
+    """Far Pascal routines at segment 1001: init sets ds:[10]=5; add(a, b) stores a+b+[10] in ds:[12] and
+    passes it to helper, whose AX it returns; helper returns DEAD."""
+    code = bytes.fromhex(
+        "c7061000 0500 cb"  # 00 init: mov word [0010],5 / retf
+        "55 89e5 8b4606 034608 03061000 a31200 50 9a21000110 5d ca0400"  # 07 add
+        "b8adde ca0200"  # 21 helper: mov ax,dead / retf 2
+    )
+    root = LoadedMZ(0x1001, code, Address(0x1001, 0), Address(0x2345, 0x200))
+    return build_image(root, "synthetic.exe", [])
+
+
+def test_session_keeps_memory_and_stubs_between_calls(tmp_path, capsys):
+    from retrore.emulator import Session
+
+    session = Session(Emulator(*_session_program()), data_segment=0x2000)
+    session.call("root:0")
+    assert session.word("ds:10") == 5
+    seen = []
+    session.hook("root:21", lambda s: seen.append(s.arg(0)))
+    result = session.call("root:7", [3, 4], far=True)
+    assert result.registers["ax"] == 0xDEAD and seen == [12] and session.word("ds:12") == 12
+    session.stub("root:21", pop=2, ax=0x77)
+    assert session.call("root:7", [1, 1]).registers["ax"] == 0x77
+    assert session.word("ds:12") == 7 and result.registers["ds"] == 0x2000
+    block = session.alloc(5)
+    assert block.offset == 0 and block.linear >= 0x10010 and session.read(block, 5) == bytes(5)
+    session.set_pointer("ds:20", block)
+    assert session.pointer("ds:20") == block
+    assert session.alloc(1).linear == block.linear + 16
+
+    image, program = _session_program()
+    export = tmp_path / "export"
+    export.mkdir()
+    (export / "image.bin").write_bytes(image)
+    (export / "map.json").write_text(json.dumps(program), encoding="utf-8")
+    assert main(["call", "root:7", "--export", str(export), "--far", "--ds", "2000", "--before", "root:0",
+                 "--arg", "3,4", "--stub", "root:21=2,42", "--read", "ds:12=2", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["registers"]["ax"] == 0x42 and report["memory"][0]["data"] == "0c00"
+    assert report["data_segment"] == 0x2000
+
+
+def test_pascal_data_segment_comes_from_the_system_startup():
+    from retrore.emulator import pascal_data_segment
+
+    image = bytearray(0x40)
+    image[0:5] = bytes.fromhex("9a 0000 0201")  # call far 0102:0000 (linear 0x1020 - origin 0x1000 = 0x20)
+    image[0x20:0x25] = bytes.fromhex("ba 3412 8eda")  # mov dx,1234 / mov ds,dx
+    program = {"units": [{"linear": 0x1000, "image_offset": 0}], "entry": {"linear": 0x1000}}
+    assert pascal_data_segment(bytes(image), program) == 0x1234
+    image[0x23] = 0x90
+    assert pascal_data_segment(bytes(image), program) is None

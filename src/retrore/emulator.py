@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from struct import pack, unpack
+from struct import error as struct_error, pack, unpack
 from sys import maxsize
 
 from capstone import CS_ARCH_X86, CS_MODE_16, Cs
@@ -96,6 +96,7 @@ class Emulator:
             }
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
             raise EmulatorError(f"invalid program map: {error}") from error
+        self._map = program_map
 
     @classmethod
     def from_export(cls, export: Path) -> "Emulator":
@@ -210,6 +211,7 @@ class Emulator:
 
     def _install_return(
         self, uc: Uc, start: Address, initial: dict[str, int], far: bool, hooks: Mapping[AddressInput, CodeHook],
+        handles: list | None = None,
     ) -> Callable[[], bool]:
         # Use the entry itself as the return address so a near call needs no spare
         # code byte in its segment. Distinguish a return from recursion or a jump
@@ -245,10 +247,12 @@ class Emulator:
         def on_code(cpu: Uc, _address: int, _size: int, callback: CodeHook) -> None:
             callback(cpu)
 
-        uc.hook_add(UC_HOOK_MEM_READ, read_frame, begin=stack.linear, end=stack.linear)
-        uc.hook_add(UC_HOOK_CODE, at_entry, begin=start.linear, end=start.linear)
+        added = [uc.hook_add(UC_HOOK_MEM_READ, read_frame, begin=stack.linear, end=stack.linear),
+                 uc.hook_add(UC_HOOK_CODE, at_entry, begin=start.linear, end=start.linear)]
         for linear, hook in by_linear.items():
-            uc.hook_add(UC_HOOK_CODE, on_code, hook, begin=linear, end=linear)
+            added.append(uc.hook_add(UC_HOOK_CODE, on_code, hook, begin=linear, end=linear))
+        if handles is not None:
+            handles.extend(added)
         return lambda: returning
 
     def _install_io(
@@ -311,3 +315,276 @@ class Emulator:
             cpu.mem_write(Address(ss, sp).linear, pack("<H", word))
         cpu.reg_write(x86.UC_X86_REG_SP, sp)
         cpu.reg_write(x86.UC_X86_REG_EFLAGS, flags & ~0x300)  # Clear TF and IF.
+
+
+def pascal_data_segment(image: bytes, program_map: dict) -> int | None:
+    """Turbo Pascal's data segment: the entry far-calls System init, which starts with mov dx,DATA / mov ds,dx."""
+    try:
+        origin = program_map["units"][0]["linear"] - program_map["units"][0]["image_offset"]
+        entry = program_map["entry"]["linear"] - origin
+        if image[entry] != 0x9A:
+            return None
+        offset, segment = unpack("<HH", image[entry + 1:entry + 5])
+        start = segment * 16 + offset - origin
+        if 0 <= start and image[start] == 0xBA and image[start + 3:start + 5] == b"\x8e\xda":
+            return unpack("<H", image[start + 1:start + 3])[0]
+    except (IndexError, KeyError, TypeError, ValueError, struct_error):
+        pass
+    return None
+
+
+SessionHook = Callable[["Session"], None]
+_DS_ADDRESS = re.compile(r"\s*ds\s*:\s*([0-9a-fA-F]{1,4})\s*", re.IGNORECASE)
+
+
+class Session:
+    """A real-mode machine over an exported image that keeps its memory, stubs and hooks between calls.
+
+    Use it to run a program's own routines as a test oracle: call an initializer, then the routine under
+    test with Pascal or C stack arguments, stub the routines that draw, play sound or wait for input, and
+    read the results back. Addresses are unit:offset, seg:off, ds:offset, or an Address.
+    """
+
+    def __init__(self, emulator: Emulator, *, data_segment: int | None = None, stack: AddressInput | None = None,
+                 heap: AddressInput | None = None, export: Path | None = None) -> None:
+        self.emulator = emulator
+        self.export = export
+        self._evidence = None
+        self._resolved: dict[str, Address] = {}
+        program_map = emulator._map
+        segments = emulator._initial_segments
+        if data_segment is None:
+            data_segment = segments.get("ds")
+        if data_segment is None and (program_map.get("compiler") or {}).get("family") == "Turbo Pascal":
+            data_segment = pascal_data_segment(emulator._image, program_map)
+        if data_segment is not None and not _word(data_segment):
+            raise EmulatorError("data segment must be a 16-bit value")
+        self.data_segment = data_segment
+        self.stack = emulator._stack if stack is None else emulator.resolve(stack)
+        image_end = emulator._origin + len(emulator._image)
+        top = max(image_end, self.stack.segment * 16 + self.stack.offset + 2)
+        start = self.resolve(heap).linear if heap is not None else (top + 15) & ~15
+        if start >= _IMAGE_LIMIT:
+            raise EmulatorError("no conventional memory is left for the session heap")
+        self._heap_start = self._heap = start
+        self.uc = Uc(UC_ARCH_X86, UC_MODE_16)
+        self.uc.mem_map(0, _MEMORY_SIZE)
+        if emulator._image:
+            self.uc.mem_write(emulator._origin, emulator._image)
+        self._hooks: dict[int, SessionHook] = {}
+        self._handlers: dict[int, Callable[["Session", int], None]] = {}
+        interrupts = _SessionInterrupts(self)
+        self._io_error = emulator._install_io(self.uc, interrupts, set(), None, None)
+
+    @classmethod
+    def from_export(cls, export: Path, **options) -> "Session":
+        return cls(Emulator.from_export(export), export=export, **options)
+
+    # Addresses and memory ------------------------------------------------------------------------------------
+
+    def resolve(self, address: AddressInput | int) -> Address:
+        if type(address) is int:
+            if not 0 <= address < _MEMORY_SIZE:
+                raise EmulatorError(f"linear address outside memory: {address:x}")
+            return Address(address >> 4, address & 0xF)
+        if isinstance(address, str) and (match := _DS_ADDRESS.fullmatch(address)):
+            if self.data_segment is None:
+                raise EmulatorError("ds: addresses need a data segment; pass data_segment")
+            return Address(self.data_segment, int(match[1], 16))
+        if not isinstance(address, str):
+            return self.emulator.resolve(address)
+        if (known := self._resolved.get(address)) is not None:
+            return known
+        text = address
+        if "@" in text:
+            # SOURCE@OFFSET: a file offset in an input file, such as GAME.OVR@2a42b.
+            from .evidence import EvidenceError, ExportEvidence, expand_file_address
+            if self.export is None:
+                raise EmulatorError("file offsets need a session made with Session.from_export")
+            try:
+                if self._evidence is None:
+                    self._evidence = ExportEvidence(self.export)
+                text = expand_file_address(self.export, text, image=self._evidence)
+            except EvidenceError as error:
+                raise EmulatorError(str(error)) from error
+        resolved = self._resolved[address] = self.emulator.resolve(text)
+        return resolved
+
+    def ds(self, offset: int) -> Address:
+        return self.resolve(f"ds:{offset & _WORD_MASK:x}")
+
+    def read(self, address: AddressInput | int, size: int) -> bytes:
+        where = self.resolve(address)
+        Emulator._check_span(where, size)
+        return bytes(self.uc.mem_read(where.linear, size))
+
+    def write(self, address: AddressInput | int, data: bytes) -> None:
+        where = self.resolve(address)
+        Emulator._check_span(where, len(data))
+        self.uc.mem_write(where.linear, bytes(data))
+
+    def byte(self, address: AddressInput | int) -> int:
+        return self.read(address, 1)[0]
+
+    def word(self, address: AddressInput | int) -> int:
+        return unpack("<H", self.read(address, 2))[0]
+
+    def set_byte(self, address: AddressInput | int, value: int) -> None:
+        self.write(address, bytes((value & 0xFF,)))
+
+    def set_word(self, address: AddressInput | int, value: int) -> None:
+        self.write(address, pack("<H", value & _WORD_MASK))
+
+    def pointer(self, address: AddressInput | int) -> Address:
+        """A far pointer stored as offset then segment."""
+        offset, segment = unpack("<HH", self.read(address, 4))
+        return Address(segment, offset)
+
+    def set_pointer(self, address: AddressInput | int, target: AddressInput) -> None:
+        target = self.resolve(target)
+        self.write(address, pack("<HH", target.offset, target.segment))
+
+    def alloc(self, size: int) -> Address:
+        """Zeroed, paragraph-aligned memory from the session heap."""
+        if type(size) is not int or size < 0:
+            raise EmulatorError("allocation size must be a nonnegative integer")
+        start = (self._heap + 15) & ~15
+        if start + size > _IMAGE_LIMIT:
+            raise EmulatorError("session heap is full")
+        self._heap = start + size
+        self.uc.mem_write(start, bytes(size))
+        return Address(start >> 4, 0)
+
+    def reset_heap(self) -> None:
+        self._heap = self._heap_start
+
+    # Registers and the stack ---------------------------------------------------------------------------------
+
+    def reg(self, name: str) -> int:
+        try:
+            return self.uc.reg_read(_REGISTERS[name.lower()])
+        except KeyError:
+            raise EmulatorError(f"unknown register {name}") from None
+
+    def set_reg(self, name: str, value: int) -> None:
+        if name.lower() not in _REGISTERS or not _word(value):
+            raise EmulatorError(f"cannot set {name} to {value!r}")
+        self.uc.reg_write(_REGISTERS[name.lower()], value)
+
+    def arg(self, offset: int, *, far: bool = True) -> int:
+        """The stack word `offset` bytes above the return address, at the entry of a hooked routine."""
+        frame = 4 if far else 2
+        return self.word(Address(self.reg("ss"), (self.reg("sp") + frame + offset) & _WORD_MASK))
+
+    def return_from(self, *, pop: int = 0, far: bool = True, ax: int | None = None, dx: int | None = None) -> None:
+        """Return from the routine whose entry is executing, as RETF pop (or RET pop) would."""
+        ss, sp = self.reg("ss"), self.reg("sp")
+        offset = self.word(Address(ss, sp))
+        segment = self.word(Address(ss, (sp + 2) & _WORD_MASK)) if far else self.reg("cs")
+        if ax is not None:
+            self.set_reg("ax", ax & _WORD_MASK)
+        if dx is not None:
+            self.set_reg("dx", dx & _WORD_MASK)
+        self.set_reg("sp", (sp + (4 if far else 2) + pop) & _WORD_MASK)
+        self.uc.reg_write(x86.UC_X86_REG_CS, segment)
+        self.uc.reg_write(x86.UC_X86_REG_IP, offset)
+
+    # Hooks, stubs and interrupts -----------------------------------------------------------------------------
+
+    def hook(self, address: AddressInput | int, callback: SessionHook) -> None:
+        """Run callback(session) before the instruction at address; a later hook there replaces it."""
+        linear = self.resolve(address).linear
+        if linear not in self._hooks:
+            self.uc.hook_add(UC_HOOK_CODE, self._on_hook, begin=linear, end=linear)
+        self._hooks[linear] = callback
+
+    def stub(self, address: AddressInput | int, *, pop: int = 0, far: bool = True,
+             ax: int | Callable[["Session"], int] | None = None, dx: int | None = None) -> None:
+        """Skip the routine at address: return at once, removing pop argument bytes and setting AX and DX."""
+        if type(pop) is not int or not 0 <= pop <= _WORD_MASK:
+            raise EmulatorError("pop must be a byte count")
+
+        def skip(session: "Session") -> None:
+            session.return_from(pop=pop, far=far, ax=ax(session) if callable(ax) else ax, dx=dx)
+
+        self.hook(address, skip)
+
+    def interrupt(self, number: int, handler: Callable[["Session", int], None]) -> None:
+        """Handle INT number with handler(session, number); unhandled interrupts stop the call."""
+        if type(number) is not int or not 0 <= number <= 0xFF:
+            raise EmulatorError("interrupt numbers are byte values")
+        self._handlers[number] = handler
+
+    def _on_hook(self, uc: Uc, address: int, _size: int, _data: object) -> None:
+        callback = self._hooks.get(address)
+        if callback is not None:
+            callback(self)
+
+    # Calls ---------------------------------------------------------------------------------------------------
+
+    def call(self, address: AddressInput, args: Iterable[int] = (), *, far: bool = True,
+             regs: Mapping[str, int] | None = None, limit: int = DEFAULT_INSTRUCTION_LIMIT,
+             fill: int | None = 0xEE) -> CallResult:
+        """Call a routine and run until it returns; memory changes stay for the next call.
+
+        args are words pushed in order (Pascal pushes the first parameter first; a far pointer is its
+        segment, then its offset). DS and ES start as the data segment. fill paints the stack area below
+        the arguments so that an uninitialized local reads the same on every run (None leaves it).
+        """
+        if type(limit) is not int or not 0 < limit < maxsize:
+            raise EmulatorError("instruction limit must be a positive supported integer")
+        start = self.resolve(address)
+        uc = self.uc
+        stack = self.stack
+        sp = stack.offset
+        if fill is not None:
+            low = max(0, sp - 0x800)
+            uc.mem_write(stack.segment * 16 + low, bytes((fill,)) * (sp - low))
+        for value in args:
+            if type(value) is not int:
+                raise EmulatorError("stack arguments must be integers")
+            sp = (sp - 2) & _WORD_MASK
+            uc.mem_write(Address(stack.segment, sp).linear, pack("<H", value & _WORD_MASK))
+        initial = {"ss": stack.segment, "sp": sp, "flags": 2}
+        if self.data_segment is not None:
+            initial |= {"ds": self.data_segment, "es": self.data_segment}
+        for name, value in (regs or {}).items():
+            register = name.lower()
+            if register not in _SETTABLE or not _word(value):
+                raise EmulatorError(f"cannot set register {name} to {value!r}")
+            initial[register] = value
+        for name, value in initial.items():
+            if name != "sp":
+                uc.reg_write(_REGISTERS[name], value)
+        handles: list = []
+        returned = self.emulator._install_return(uc, start, initial, far, {}, handles)
+        uc.reg_write(x86.UC_X86_REG_SP, initial["sp"])
+        uc.reg_write(x86.UC_X86_REG_CS, start.segment)
+        uc.reg_write(x86.UC_X86_REG_IP, start.offset)
+        try:
+            uc.emu_start(start.linear, _MEMORY_SIZE, count=limit)
+        except UcError as error:
+            raise EmulatorError(f"emulation failed at {_pc(uc)}: {error}") from error
+        finally:
+            for handle in handles:
+                uc.hook_del(handle)
+        if (error := self._io_error()) is not None:
+            raise error
+        if not returned() or _pc(uc) != start:
+            raise EmulatorError(f"routine did not return within {limit} instructions (stopped at {_pc(uc)})")
+        registers = {name: uc.reg_read(register) for name, register in _REGISTERS.items()}
+        return CallResult(start, registers, ())
+
+
+class _SessionInterrupts(dict):
+    """The interrupt table Emulator._install_io reads, answering from a session's handlers."""
+
+    def __init__(self, session: Session) -> None:
+        super().__init__()
+        self.session = session
+
+    def get(self, number, default=None):
+        handler = self.session._handlers.get(number)
+        if handler is None:
+            return default
+        return lambda _cpu, vector: handler(self.session, vector)

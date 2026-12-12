@@ -20,7 +20,7 @@ from .containers import CONTAINER_FORMATS, MACINTOSH_SUFFIXES, apple2_disk_order
 from .d88 import D88_SUFFIXES, D88Disk, D88Error
 from .dos import dos_overlay_member, is_link_overlay, load_dos_flat, load_dos_mz
 from .dynamic import RoutineBackend, RoutineRequest
-from .emulator import DEFAULT_INSTRUCTION_LIMIT, EmulatorError
+from .emulator import DEFAULT_INSTRUCTION_LIMIT, EmulatorError, Session
 from .errors import CONTRACT_VERSION, EXIT_FAILURE, error_record
 from .evidence import ADDRESS_SPACES, FILE_OFFSET_KINDS, MAX_BYTES, EvidenceError, evidence_bundle, inspect_bytes, map_address
 from .fixtures import FixtureError, load_fixture, load_report, run_fixture
@@ -569,6 +569,61 @@ def _assignment(text: str, expected: str) -> tuple[str, str]:
     return key, value
 
 
+def _number(text: str, base: int) -> int:
+    text = text.strip()
+    return int(text, 16) if text.lower().startswith("0x") else int(text, base)
+
+
+def _stub(text: str) -> tuple[str, int, int | None]:
+    """ADDR[=POP[,AX]]: POP in decimal (or 0x hex), AX in hex."""
+    address, equals, rest = text.partition("=")
+    if not address or (equals and not rest):
+        raise ValueError(f"expected ADDR[=POP[,AX]], got {text!r}")
+    pop, _, ax = rest.partition(",")
+    return address, _number(pop, 10) if pop else 0, int(ax, 16) if ax else None
+
+
+def call_report(export: Path, address: str, *, far: bool = False, regs: dict | None = None,
+                writes: list | None = None, reads: list | None = None, limit: int = DEFAULT_INSTRUCTION_LIMIT,
+                ivt_interrupts: tuple = (), args: tuple = (), stubs: list | None = None, near_stubs: list | None = None,
+                before: tuple = (), data_segment: int | None = None) -> dict:
+    """Run a routine as `retrore call --json` does. Stack arguments, stubs, earlier calls, ds: addresses and
+    SOURCE@OFFSET file addresses run it in one persistent session on 16-bit x86 exports."""
+    regs, writes, reads, stubs, near_stubs = regs or {}, writes or [], reads or [], stubs or [], near_stubs or []
+    backend = RoutineBackend.from_export(export)
+    texts = [address, *before, *(where for where, _ in writes), *(where for where, _ in reads)]
+    session_needed = (args or stubs or near_stubs or before or data_segment is not None
+                      or any("@" in text or text.strip().lower().startswith("ds:") for text in texts))
+    if not session_needed:
+        result = backend.run(RoutineRequest(address, registers=regs, writes=writes, reads=reads, far=far,
+                                            limit=limit, ivt_interrupts=ivt_interrupts))
+        return {"architecture": backend.architecture, "address": backend.location(result.address),
+                "registers": result.after.registers,
+                "memory": [{"address": backend.location(where), "data": data.hex()}
+                           for where, data in result.after.memory]}
+    if backend.architecture != "x86":
+        raise EmulatorError("stack arguments, stubs, earlier calls and ds: addresses need a 16-bit x86 export")
+    if ivt_interrupts:
+        raise EmulatorError("--ivt-interrupt cannot be combined with session options")
+    session = Session.from_export(export, data_segment=data_segment)
+    for entries, is_far in ((stubs, True), (near_stubs, False)):
+        for where, pop, ax in entries:
+            session.stub(where, pop=pop, far=is_far, ax=ax)
+    for where in before:
+        session.call(where, limit=limit)
+    for where, data in writes:
+        session.write(where, data)
+    result = session.call(address, args, far=far, regs=regs, limit=limit)
+
+    def place(where) -> dict:
+        resolved = session.resolve(where)
+        return {"segment": resolved.segment, "offset": resolved.offset, "linear": resolved.linear}
+
+    return {"architecture": "x86", "address": place(result.address), "registers": result.registers,
+            "data_segment": session.data_segment,
+            "memory": [{"address": place(where), "data": session.read(where, size).hex()} for where, size in reads]}
+
+
 def _call(args: argparse.Namespace) -> None:
     regs = {}
     writes = []
@@ -583,31 +638,33 @@ def _call(args: argparse.Namespace) -> None:
             writes.append((address, bytes.fromhex(value)))
         for assignment in args.read:
             address, value = _assignment(assignment, "ADDR=SIZE")
-            base = 16 if value.lower().startswith("0x") else 10
-            reads.append((address, int(value, base)))
+            reads.append((address, _number(value, 10)))
         limit = int(args.limit)
         ivt_interrupts = tuple(int(vector, 16) for vector in args.ivt_interrupt)
+        stack_args = tuple(int(value, 16) for group in args.arg for value in group.split(","))
+        stubs = [_stub(text) for text in args.stub]
+        near_stubs = [_stub(text) for text in args.near_stub]
+        data_segment = int(args.ds, 16) if args.ds is not None else None
     except ValueError as error:
         raise EmulatorError(str(error)) from error
-    backend = RoutineBackend.from_export(args.export)
-    result = backend.run(RoutineRequest(args.address, registers=regs, writes=writes, reads=reads, far=args.far,
-                                        limit=limit, ivt_interrupts=ivt_interrupts))
-    registers, memory = result.after.registers, result.after.memory
+    report = call_report(args.export, args.address, far=args.far, regs=regs, writes=writes, reads=reads, limit=limit,
+                         ivt_interrupts=ivt_interrupts, args=stack_args, stubs=stubs, near_stubs=near_stubs,
+                         before=tuple(args.before), data_segment=data_segment)
     if args.json:
-        print(json.dumps({
-            "address": backend.location(result.address),
-            "registers": registers,
-            "memory": [{"address": backend.location(address), "data": data.hex()} for address, data in memory],
-        }))
+        report.pop("architecture")
+        print(json.dumps(report))
+        return
+    registers = report["registers"]
+    if report["architecture"] == "x86":
+        where = report["address"]
+        print(f"Returned from {where['segment']:04x}:{where['offset']:04x}  "
+              f"AX={registers['ax']:04x} DX={registers['dx']:04x}")
     else:
-        if backend.architecture == "x86":
-            print(f"Returned from {result.address}  AX={registers['ax']:04x} DX={registers['dx']:04x}")
-        else:
-            print(f"Returned from {args.address}  ({backend.architecture})")
-        for address, data in memory:
-            if isinstance(address, int):
-                address = f"{address:x}"
-            print(f"{address}  {data.hex()}")
+        print(f"Returned from {args.address}  ({report['architecture']})")
+    for row in report["memory"]:
+        where = row["address"]
+        text = f"{where['segment']:04x}:{where['offset']:04x}" if "segment" in where else where["address"]
+        print(f"{text}  {row['data']}")
 
 
 def _fixture(args: argparse.Namespace) -> int:
@@ -1771,7 +1828,8 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--source-file", type=Path, help="verify and recover file offsets for unpacked DOS input")
         command.add_argument("--json", action="store_true", help="print JSON")
     call_parser = commands.add_parser("call", help="run a routine in an exported image")
-    call_parser.add_argument("address", metavar="ADDR", help="hexadecimal address, seg:off, or unit:offset")
+    call_parser.add_argument("address", metavar="ADDR",
+                             help="hexadecimal address, seg:off, unit:offset, ds:offset, or SOURCE@OFFSET")
     call_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")
     call_parser.add_argument("--far", action="store_true", help="expect x86 RETF (default: near RET)")
     call_parser.add_argument("--ivt-interrupt", action="append", default=[], metavar="HEX",
@@ -1787,6 +1845,18 @@ def main(argv: list[str] | None = None) -> int:
         "--limit", default=DEFAULT_INSTRUCTION_LIMIT, metavar="N",
         help=f"maximum instructions (default: {DEFAULT_INSTRUCTION_LIMIT})",
     )
+    call_parser.add_argument("--arg", action="append", default=[], metavar="HEX,...",
+                             help="push stack words in order before the call (Pascal: first parameter first; "
+                                  "a far pointer as segment, then offset)")
+    call_parser.add_argument("--stub", action="append", default=[], metavar="ADDR[=POP[,AX]]",
+                             help="skip the far routine at ADDR: RETF POP (decimal) with AX (hex) (repeatable)")
+    call_parser.add_argument("--near-stub", action="append", default=[], metavar="ADDR[=POP[,AX]]",
+                             help="skip the near routine at ADDR the same way")
+    call_parser.add_argument("--before", action="append", default=[], metavar="ADDR",
+                             help="first call this far routine without arguments, such as an initializer (repeatable)")
+    call_parser.add_argument("--ds", metavar="HEX",
+                             help="data segment for DS, ES and ds:OFFSET addresses (default: from the map, or Turbo "
+                                  "Pascal's from its startup)")
     fixture_parser = commands.add_parser("fixture", help="run and compare declarative routine fixtures")
     fixture_parser.add_argument("fixture", metavar="FIXTURE", type=Path, help="versioned JSON fixture")
     fixture_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")

@@ -22,9 +22,10 @@ from typing import IO
 
 from . import worker
 from .cli import (
-    HANDLED_ERRORS, _export_image, _hex_segment, _overlay_segments, _runtime_loads, build_program, error_report,
-    member_options, program_options,
+    HANDLED_ERRORS, _assignment, _export_image, _hex_segment, _number, _overlay_segments, _runtime_loads, _stub,
+    build_program, call_report, error_report, member_options, program_options,
 )
+from .emulator import DEFAULT_INSTRUCTION_LIMIT
 from .containers import inspect_members
 from .errors import CONTRACT_VERSION
 from .case_chains import read_case_chain
@@ -282,6 +283,90 @@ def _call_case_chain(arguments: dict) -> dict:
     return read_case_chain(export, address, limit=_optional(arguments, "limit", int))
 
 
+_STRINGS = {"type": "array", "items": {"type": "string", "minLength": 1}}
+
+
+def _call_tool() -> dict:
+    return {
+        "name": "call",
+        "title": "retrore call",
+        "description": "Run a routine of an export under emulation and return its registers and selected memory, "
+                       "as `retrore call --json` does. On 16-bit x86 exports one call can also push stack "
+                       "arguments, stub routines that draw or wait for input (return at once with RETF n and an "
+                       "AX value), run initializers first, and address the data segment as ds:OFFSET (Turbo "
+                       "Pascal's is found from its startup) or input files as SOURCE@OFFSET. For many cases, "
+                       "use the Python Session API, which keeps memory and hooks between calls.",
+        "inputSchema": {
+            "$schema": DIALECT,
+            "type": "object",
+            "properties": {
+                "export": _EXPORT,
+                "address": {"type": "string", "minLength": 1,
+                            "description": "unit:offset, seg:off, ds:offset, SOURCE@OFFSET, or hex address"},
+                "far": {"type": "boolean", "description": "the routine returns with RETF (default: near RET)"},
+                "args": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 0xFFFF},
+                         "description": "stack words pushed in order (Pascal: first parameter first)"},
+                "regs": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0,
+                                                                    "maximum": 0xFFFF},
+                         "description": "initial registers"},
+                "mem": {**_STRINGS, "description": "ADDR=HEXBYTES writes before the call"},
+                "read": {**_STRINGS, "description": "ADDR=SIZE reads after the return"},
+                "stubs": {**_STRINGS, "description": "far routines to skip: ADDR[=POP[,AX]], POP decimal, AX hex"},
+                "near_stubs": {**_STRINGS, "description": "near routines to skip, same form"},
+                "before": {**_STRINGS, "description": "far routines to call first without arguments"},
+                "data_segment": {"type": "string", "pattern": "^[0-9a-fA-F]{1,4}$",
+                                 "description": "data segment override (hex)"},
+                "ivt_interrupts": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 255},
+                                   "description": "INT vectors dispatched through the interrupt vector table"},
+                "limit": {"type": "integer", "minimum": 1, "description": "maximum instructions"},
+            },
+            "required": ["export", "address"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _call_routine(arguments: dict) -> dict:
+    properties = _call_tool()["inputSchema"]["properties"]
+    export = _export_arguments("call", arguments, set(properties) - {"export"})
+    address = _optional(arguments, "address", str)
+    if address is None:
+        raise InvalidArguments("address is required")
+
+    def strings(name: str) -> list[str]:
+        value = arguments.get(name, [])
+        if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
+            raise InvalidArguments(f"{name} must be an array of nonempty strings")
+        return value
+
+    def words(name: str, maximum: int) -> list[int]:
+        value = arguments.get(name, [])
+        if not isinstance(value, list) or any(type(item) is not int or not 0 <= item <= maximum for item in value):
+            raise InvalidArguments(f"{name} must be an array of integers from 0 to {maximum}")
+        return value
+
+    regs = arguments.get("regs", {})
+    if not isinstance(regs, dict) or any(type(value) is not int for value in regs.values()):
+        raise InvalidArguments("regs must map register names to integers")
+    try:
+        writes = [(where, bytes.fromhex(data)) for where, data in
+                  (_assignment(text, "ADDR=HEXBYTES") for text in strings("mem"))]
+        reads = [(where, _number(size, 10)) for where, size in
+                 (_assignment(text, "ADDR=SIZE") for text in strings("read"))]
+        stubs = [_stub(text) for text in strings("stubs")]
+        near_stubs = [_stub(text) for text in strings("near_stubs")]
+        segment = _optional(arguments, "data_segment", str)
+        data_segment = int(segment, 16) if segment is not None else None
+    except ValueError as error:
+        raise InvalidArguments(str(error)) from error
+    limit = _optional(arguments, "limit", int)
+    return call_report(export, address, far=bool(_optional(arguments, "far", bool)), regs=regs, writes=writes,
+                       reads=reads, limit=DEFAULT_INSTRUCTION_LIMIT if limit is None else limit,
+                       ivt_interrupts=tuple(words("ivt_interrupts", 0xFF)), args=tuple(words("args", 0xFFFF)),
+                       stubs=stubs, near_stubs=near_stubs, before=tuple(strings("before")),
+                       data_segment=data_segment)
+
+
 def _relocations_tool() -> dict:
     return {
         "name": "relocations",
@@ -473,12 +558,12 @@ def _call_program(command: str, arguments: dict) -> dict:
 def tools() -> list[dict]:
     """Return every tool definition in a stable order."""
     definitions = query_definitions()
-    reserved = {"batch", "compare", "case_chain", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
+    reserved = {"batch", "compare", "case_chain", "call", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
     if reserved:
         raise RuntimeError(f"query names collide with adapter tools: {', '.join(sorted(reserved))}")
     document = query_schema()
     return [*(_query_tool(command, definition, document) for command, definition in definitions.items()),
-            _batch_tool(document), _compare_tool(), _where_is_tool(), _case_chain_tool(), _relocations_tool(), _lookup_tool(),
+            _batch_tool(document), _compare_tool(), _where_is_tool(), _case_chain_tool(), _call_tool(), _relocations_tool(), _lookup_tool(),
             *map(_evidence_tool, _EXPORT_EVIDENCE), *map(_program_tool, _PROGRAM_TOOLS)]
 
 
@@ -641,6 +726,8 @@ def call_tool(name: str, arguments: dict) -> dict:
         run = _call_compare
     elif name == "case_chain":
         run = _call_case_chain
+    elif name == "call":
+        run = _call_routine
     elif name == "lookup":
         run = _call_lookup
     elif name in _EXPORT_EVIDENCE:
