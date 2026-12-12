@@ -17,11 +17,11 @@ answering the first question with a warm query worker.
 ## Installation
 
 Use Python 3.12 or newer. Download the wheel from [GitHub Releases](https://github.com/jjanow/retrore/releases)
-and install it in a virtual environment. For version 1.2.0, run these commands from the download directory.
+and install it in a virtual environment. For version 1.3.0, run these commands from the download directory.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install ./retrore-1.2.0-py3-none-any.whl
+.venv/bin/python -m pip install ./retrore-1.3.0-py3-none-any.whl
 .venv/bin/retrore --help
 ```
 
@@ -76,10 +76,10 @@ The release check sends one unauthenticated request to the GitHub API with a 3-s
 A failed request is a `warn`, and `--offline` skips it. retrore never downloads or installs anything
 itself. To upgrade, download the new wheel from the release page and install it into the same virtual
 environment, then reconnect MCP clients (`/mcp` in Claude Code), because a running server keeps the
-code it started with. For version 1.2.0:
+code it started with. For version 1.3.0:
 
 ```sh
-.venv/bin/python -m pip install ./retrore-1.2.0-py3-none-any.whl
+.venv/bin/python -m pip install ./retrore-1.3.0-py3-none-any.whl
 ```
 
 `retrore mcp` and `retrore worker serve` write a small record (`proc-PID.json`, with the installed
