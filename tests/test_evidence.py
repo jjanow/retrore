@@ -635,3 +635,49 @@ def test_annotation_custom_storage_transfer_rebases_memory(tmp_path, capsys, var
         stale = import_annotations(after, path, apply=True)
         assert not stale["applied"] and stale["conflicts"] == 2
         assert all("bytes differ from the comparison" in change["reason"] for change in stale["changes"])
+
+
+def _overlay_export(tmp_path):
+    """A root unit and two overlay units read from OVR at file offsets 0x10 and 0x40."""
+    image = bytearray(0x60)
+    image[0x30:0x32] = (0x0002).to_bytes(2, "little")  # near pointer to ovl_a:0002
+    image[0x42:0x44] = b"OK"
+    program = {"format": "MZ", "program": "MAIN.EXE", "entry": {"segment": 0, "offset": 0, "linear": 0},
+               "stack": {"segment": 0, "offset": 0x100, "linear": 0x100}, "relocation_count": 0,
+               "relocations": [], "stubs": [], "calls": [], "units": [
+                   {"name": "root", "segment": 0, "linear": 0, "image_offset": 0, "size": 0x40},
+                   {"name": "ovl_a", "segment": 4, "linear": 0x40, "image_offset": 0x40, "size": 0x10,
+                    "source": "GAME.OVR", "file_offset": 0x10},
+                   {"name": "ovl_b", "segment": 5, "linear": 0x50, "image_offset": 0x50, "size": 0x10,
+                    "source": "GAME.OVR", "file_offset": 0x40},
+               ]}
+    (tmp_path / "map.json").write_text(json.dumps(program), encoding="utf-8")
+    (tmp_path / "image.bin").write_bytes(bytes(image))
+    return tmp_path
+
+
+def test_file_offset_addresses(tmp_path, capsys):
+    export = _overlay_export(tmp_path)
+    assert evidence.expand_file_address(export, "game.ovr@12") == "ovl_a:0002"
+    assert evidence.expand_file_address(export, "GAME.OVR@0x41") == "ovl_b:0001"
+    assert evidence.expand_file_address(export, "root:12") == "root:12"
+    with pytest.raises(evidence.EvidenceError, match="no exported unit"):
+        evidence.expand_file_address(export, "GAME.OVR@30")
+    proof = inspect_bytes(export, "GAME.OVR@12", size=2)
+    assert proof["address"]["unit_address"] == "ovl_a:0002" and proof["loaded"] == b"OK".hex()
+    assert map_address(export, "GAME.OVR@12")["matches"][0]["file"]["offset"] == 0x12
+    result = call_tool("lookup", {"export": str(export), "address": "GAME.OVR@12"})["structuredContent"]
+    assert result["address"]["unit_address"] == "ovl_a:0002"
+
+    report = call_tool("where_is", {"export": str(export), "bytes": "4f4b", "file_offsets": True})["structuredContent"]
+    match, = report["matches"]
+    assert match["file"] == {"source": "GAME.OVR", "member": None, "offset_kind": "file", "offset": 0x12}
+    pointers = call_tool("where_is", {"export": str(export), "pointer": "GAME.OVR@12",
+                                      "pointer_kinds": ["near"], "file_offsets": True})["structuredContent"]
+    assert pointers["target"]["unit_address"] == "ovl_a:0002"
+    assert [row["unit_address"] for row in pointers["matches"]] == ["root:0030"]
+    assert pointers["matches"][0]["file"] is None  # the root has no recorded file offset
+    assert "file" not in call_tool("where_is", {"export": str(export), "bytes": "4f4b"})["structuredContent"][
+        "matches"][0]
+    assert main(["where-is", "--export", str(export), "--bytes", "4f4b", "--file-offsets"]) == 0
+    assert "GAME.OVR@12" in capsys.readouterr().out

@@ -962,13 +962,14 @@ def _where_is(args: argparse.Namespace) -> None:
     if args.width is not None and args.constant is None:
         raise SearchError("--width requires --constant")
     if args.pointer is not None:
-        report = find_pointers(args.export, args.pointer, kinds=tuple(args.pointer_kind or ()) or None, limit=limit)
+        report = find_pointers(args.export, args.pointer, kinds=tuple(args.pointer_kind or ()) or None, limit=limit,
+                               file_offsets=args.file_offsets)
     elif args.string is not None:
         report = find_text(args.export, args.string, encoding=args.encoding, ignore_case=args.ignore_case,
-                           limit=limit)
+                           limit=limit, file_offsets=args.file_offsets)
     else:
         pattern, width = search_pattern(hex_bytes=args.bytes, constant=args.constant, width=args.width)
-        report = find_bytes(args.export, pattern, width=width, limit=limit)
+        report = find_bytes(args.export, pattern, width=width, limit=limit, file_offsets=args.file_offsets)
     if args.json:
         print(json.dumps(report))
         return
@@ -987,6 +988,8 @@ def _where_is(args: argparse.Namespace) -> None:
                 detail += f"  high byte at {match['high']['unit_address']}"
         elif "encoding" in match:
             detail = f"  {match['encoding']}"
+        if (file := match.get("file")) is not None:
+            detail += f"  {file['member'] or file['source']}@{file['offset']:x}"
         print(f"{match['unit_address']}  {match['address']}{detail}")
     if report["count"] > _PREVIEW_LIMIT:
         print("Use --json for all matches.")
@@ -1686,12 +1689,16 @@ def main(argv: list[str] | None = None) -> int:
     pattern.add_argument("--constant", metavar="N", help="decimal or 0x-prefixed integer in the image's byte order")
     search_parser.add_argument("--width", type=int, choices=WIDTHS, help="constant width in bytes (default 2)")
     pattern.add_argument("--pointer", metavar="ADDR",
-                         help="stored pointers to ADDR: DOS near and far, 68k longs, 6502 and Z80 words")
+                         help="stored pointers to ADDR: DOS near and far, 68k longs, 6502 and Z80 words. ADDR may be "
+                              "unit:offset, seg:off, a hex address, or SOURCE@OFFSET (a hex offset in an input "
+                              "file, such as GAME.OVR@3cab)")
     search_parser.add_argument("--pointer-kind", action="append", choices=POINTER_KINDS,
                                help="only these pointer kinds (repeatable; absolute-short for 68k, split for 6502)")
     search_parser.add_argument("--encoding", choices=list(ENCODINGS),
                                help="string encoding (default: every encoding of the export's platform)")
     search_parser.add_argument("--ignore-case", action="store_true", help="match strings in either letter case")
+    search_parser.add_argument("--file-offsets", action="store_true",
+                               help="give each match's input file offset (shown as SOURCE@OFFSET)")
     relocs_parser = commands.add_parser("relocs", help="list loader relocations in an export")
     relocs_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")
     relocs_parser.add_argument("--unit", metavar="NAME", help="only relocations in this unit")
@@ -1705,10 +1712,12 @@ def main(argv: list[str] | None = None) -> int:
     lookup_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")
     lookup_target = lookup_parser.add_mutually_exclusive_group(required=True)
     lookup_target.add_argument("--name", metavar="PATTERN", help="exact name or * and ? pattern")
-    lookup_target.add_argument("--address", metavar="ADDR", help="report the nearest symbol at or below ADDR")
+    lookup_target.add_argument("--address", metavar="ADDR",
+                               help="report the nearest symbol at or below ADDR (also SOURCE@OFFSET)")
     lookup_parser.add_argument("--ignore-case", action="store_true", help="match names ignoring case")
     map_parser = commands.add_parser("address-map", help="map a location across export address spaces")
-    map_parser.add_argument("address", metavar="ADDR", help="hexadecimal address or offset")
+    map_parser.add_argument("address", metavar="ADDR",
+                            help="hexadecimal address or offset; with the default --from logical also SOURCE@OFFSET")
     map_parser.add_argument("--from", dest="space", choices=ADDRESS_SPACES, default="logical")
     map_parser.add_argument("--source", help="match a source filename when mapping a file offset")
     map_parser.add_argument("--member", help="match a disk member name or catalog selector when mapping a file offset")
@@ -1722,7 +1731,8 @@ def main(argv: list[str] | None = None) -> int:
     map_parser.add_argument("--runtime-load", metavar="UNIT=HEX|unmapped", action="append", default=[],
                             help="place an exported unit at a linear runtime address or mark it unmapped")
     bytes_parser = commands.add_parser("bytes", help="read initialized bytes and the loader edits that changed them")
-    bytes_parser.add_argument("address", metavar="ADDR")
+    bytes_parser.add_argument("address", metavar="ADDR",
+                              help="unit:offset, seg:off, hex address, or SOURCE@OFFSET file offset")
     bytes_parser.add_argument("--size", type=int, default=32, metavar="N", help=f"read 1–{MAX_BYTES} bytes (default 32)")
     for command in (map_parser, bytes_parser):
         command.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")

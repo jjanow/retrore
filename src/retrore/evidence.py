@@ -1,5 +1,6 @@
 """Map exported locations back to their loader inputs and inspect initialized bytes."""
 
+import re
 from functools import cached_property
 from hashlib import sha256
 from itertools import groupby
@@ -21,6 +22,10 @@ MAX_BYTES = 4096
 
 class EvidenceError(ValueError):
     """An invalid address mapping or byte request."""
+
+
+# SOURCE@OFFSET: a hexadecimal offset in an input file, such as GAME.OVR@3cab.
+FILE_ADDRESS = re.compile(r"\s*(?P<source>[^:@\s][^:@]*?)\s*@\s*(?:0[xX])?(?P<offset>[0-9a-fA-F]{1,8})\s*")
 
 
 class ExportEvidence:
@@ -200,6 +205,7 @@ class ExportEvidence:
         if offset_kind is not None and offset_kind not in FILE_OFFSET_KINDS:
             raise EvidenceError("invalid file offset kind")
         if space == "logical":
+            address = expand_file_address(Path(), address, image=self)
             head, colon, tail = address.rpartition(":")
             selected = next((unit for unit in self.units if unit.name.casefold() == head.casefold()), None)
             if colon and selected is not None:
@@ -284,6 +290,60 @@ class ExportEvidence:
             raise ImageError(f"invalid loader fixup in map.json: {error}") from error
         evidence.reverse()
         return original, evidence
+
+
+def file_matches(image: "ExportEvidence", source: str, offset: int) -> list[tuple[ImageUnit, int]]:
+    """Units and unit offsets loaded from `offset` in the input file or disk member named `source`."""
+    wanted = source.casefold()
+    found = []
+    for unit in image.units:
+        file = image.file_source(unit)
+        names = {name.casefold() for name in (file["source"], file["member"]) if isinstance(name, str)}
+        names |= {name.replace("\\", "/").rsplit("/", 1)[-1] for name in names}
+        if wanted not in names:
+            continue
+        for span in image.file_spans(unit):
+            displacement = offset - span["file_offset"]
+            if 0 <= displacement < span["size"]:
+                found.append((unit, span["offset"] + displacement))
+    return found
+
+
+def expand_file_address(export: Path, text: object, *, image: "ExportEvidence | None" = None) -> object:
+    """Rewrite a SOURCE@OFFSET file address to the unit:offset that loaded it; return other input unchanged."""
+    match = FILE_ADDRESS.fullmatch(text) if isinstance(text, str) else None
+    if match is None:
+        return text
+    image = image if image is not None else ExportEvidence(export)
+    source, offset = match["source"], int(match["offset"], 16)
+    found = file_matches(image, source, offset)
+    if not found:
+        raise EvidenceError(f"no exported unit was loaded from {source} offset {offset:#x}")
+    if len(found) > 1:
+        choices = ", ".join(f"{unit.name}:{position:04x}" for unit, position in found)
+        raise EvidenceError(f"{source} offset {offset:#x} was loaded into several units ({choices}); "
+                            "give one as unit:offset")
+    unit, position = found[0]
+    return f"{unit.name}:{position:04x}"
+
+
+def file_locator(export: Path):
+    """Return a function giving {source, member, offset_kind, offset} for a unit offset, or None."""
+    try:
+        image = ExportEvidence(export)
+    except (EvidenceError, ImageError):
+        return lambda _unit, _offset: None
+    by_name = {unit.name: unit for unit in image.units}
+
+    def locate_file(name: str, offset: int) -> dict | None:
+        unit = by_name.get(name)
+        if unit is None:
+            return None
+        for span in image.file_spans(unit):
+            if span["offset"] <= offset < span["offset"] + span["size"]:
+                return {**image.file_source(unit), "offset": span["file_offset"] + offset - span["offset"]}
+        return None
+    return locate_file
 
 
 def _hex(text: str) -> int:

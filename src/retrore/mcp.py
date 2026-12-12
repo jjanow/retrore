@@ -156,7 +156,8 @@ def _where_is_tool() -> dict:
                        "in every text encoding of the export's platform (PETSCII and screen codes on the C64, "
                        "high-bit ASCII on the Apple II, ATASCII and screen codes on Atari 8-bit, Shift-JIS on "
                        "Japanese machines). A pointer search finds stored DOS near and far pointers, 68k longs, "
-                       "or 6502 and Z80 words holding an address, and marks relocation-backed hits. Request "
+                       "or 6502 and Z80 words holding an address, and marks relocation-backed hits. Each match "
+                       "carries its input file coordinate in `file` (null when not file-backed). Request "
                        "absolute-short for 68k short addresses or split for 6502 split table candidates.",
         "inputSchema": {
             "$schema": DIALECT,
@@ -169,13 +170,15 @@ def _where_is_tool() -> dict:
                              "description": "integer, or decimal or 0x-prefixed string, in the image's byte order"},
                 "width": {"enum": list(WIDTHS), "description": "constant width in bytes (default 2)"},
                 "pointer": {"type": "string", "minLength": 1,
-                            "description": "find stored pointers to this unit:offset, seg:off, or hex address"},
+                            "description": "find stored pointers to this unit:offset, seg:off, hex address, or "
+                                           "SOURCE@OFFSET input file offset"},
                 "pointer_kinds": {"type": "array", "minItems": 1, "items": {"enum": list(POINTER_KINDS)},
                                   "description": "only these pointer kinds. DOS: far, near. Flat: absolute. "
                                                  "68k: absolute-short. 6502: split."},
                 "encoding": {"enum": list(ENCODINGS),
                              "description": "string encoding (default: every encoding of the export's platform)"},
                 "ignore_case": {"type": "boolean", "description": "match strings in either letter case"},
+                "file_offsets": {"type": "boolean", "description": "add each match's input file coordinate"},
             },
             "required": ["export"],
             "additionalProperties": False,
@@ -184,7 +187,9 @@ def _where_is_tool() -> dict:
 
 
 _EXPORT = {"type": "string", "minLength": 1, "description": "directory from retrore load"}
-_ADDRESS_TEXT = {"type": "string", "minLength": 1, "description": "unit:offset, seg:off, or hexadecimal address"}
+_ADDRESS_TEXT = {"type": "string", "minLength": 1,
+                 "description": "unit:offset, seg:off, hexadecimal address, or SOURCE@OFFSET (hex offset in an "
+                                "input file, such as GAME.OVR@3cab)"}
 
 
 def _relocations_tool() -> dict:
@@ -239,7 +244,8 @@ _EXPORT_EVIDENCE = {
         "size": {"type": "integer", "minimum": 1, "maximum": MAX_BYTES, "default": 32},
         "source_file": {"type": "string", "minLength": 1, "description": "Original unpacked DOS file"},
     }),
-    "address_map": ("Map a location across the address spaces of an export", {
+    "address_map": ("Map a location across the address spaces of an export. For an input file offset use "
+                    "space=file with source (or member), or give address as SOURCE@OFFSET", {
         "space": {"type": "string", "enum": list(ADDRESS_SPACES), "default": "logical"},
         "source": {"type": "string", "minLength": 1},
         "member": {"type": "string", "minLength": 1},
@@ -463,7 +469,8 @@ def _optional(arguments: dict, name: str, kind: type) -> object:
 
 def _call_where_is(arguments: dict) -> dict:
     export = _export_arguments("where_is", arguments, {
-        "bytes", "string", "constant", "width", "pointer", "pointer_kinds", "encoding", "ignore_case"})
+        "bytes", "string", "constant", "width", "pointer", "pointer_kinds", "encoding", "ignore_case", "file_offsets"})
+    file_offsets = bool(_optional(arguments, "file_offsets", bool))
     if ("encoding" in arguments or arguments.get("ignore_case")) and "string" not in arguments:
         raise InvalidArguments("encoding and ignore_case require string")
     if "pointer_kinds" in arguments and "pointer" not in arguments:
@@ -475,13 +482,14 @@ def _call_where_is(arguments: dict) -> dict:
         if kinds is not None and (not isinstance(kinds, list) or not kinds
                                   or any(not isinstance(kind, str) for kind in kinds)):
             raise InvalidArguments("pointer_kinds must be a nonempty list of " + ", ".join(POINTER_KINDS))
-        return find_pointers(export, _optional(arguments, "pointer", str), kinds=tuple(kinds) if kinds else None)
+        return find_pointers(export, _optional(arguments, "pointer", str), kinds=tuple(kinds) if kinds else None,
+                             file_offsets=file_offsets)
     if "string" in arguments and not any(name in arguments for name in ("bytes", "constant", "width")):
         return find_text(export, arguments["string"], encoding=_optional(arguments, "encoding", str),
-                         ignore_case=bool(_optional(arguments, "ignore_case", bool)))
+                         ignore_case=bool(_optional(arguments, "ignore_case", bool)), file_offsets=file_offsets)
     pattern, width = search_pattern(hex_bytes=arguments.get("bytes"), string=arguments.get("string"),
                                     constant=arguments.get("constant"), width=arguments.get("width"))
-    return find_bytes(export, pattern, width=width)
+    return find_bytes(export, pattern, width=width, file_offsets=file_offsets)
 
 
 def _call_relocations(arguments: dict) -> dict:

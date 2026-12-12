@@ -187,6 +187,7 @@ def _text_regex(text: str, encoding: str, ignore_case: bool) -> tuple[re.Pattern
 
 def find_text(
     export: Path, text: str, *, encoding: str | None = None, ignore_case: bool = False, limit: int | None = None,
+    file_offsets: bool = False,
 ) -> dict:
     """Find text in each of the format's encodings, or in one named encoding. Matches can overlap.
 
@@ -223,11 +224,12 @@ def find_text(
     return {
         "pattern": usable[0][1][1].hex(), "encodings": [name for name, _ in usable],
         "skipped_encodings": [name for name, entry in compiled if entry is None],
-        "count": len(found), "matches": matches,
+        "count": len(found), "matches": _with_files(export, matches) if file_offsets else matches,
     }
 
 
-def find_bytes(export: Path, pattern: bytes | str | int, *, width: int = 2, limit: int | None = None) -> dict:
+def find_bytes(export: Path, pattern: bytes | str | int, *, width: int = 2, limit: int | None = None,
+               file_offsets: bool = False) -> dict:
     image = (export / "image.bin").read_bytes()
     try:
         program = read_map(export)
@@ -253,10 +255,30 @@ def find_bytes(export: Path, pattern: bytes | str | int, *, width: int = 2, limi
             if limit is None or len(matches) < limit:
                 matches.append(unit.location(position - start))
             position = image.find(pattern, position + 1, end)
-    return {"pattern": pattern.hex(), "count": count, "matches": matches}
+    return {"pattern": pattern.hex(), "count": count,
+            "matches": _with_files(export, matches) if file_offsets else matches}
 
 
 # Addresses -----------------------------------------------------------------------------------------------------
+
+def _expand(export: Path, text: object) -> object:
+    """Accept SOURCE@OFFSET file addresses wherever an export address is taken."""
+    from .evidence import EvidenceError, expand_file_address
+    try:
+        return expand_file_address(export, text)
+    except EvidenceError as error:
+        raise SearchError(str(error)) from error
+
+
+def _with_files(export: Path, matches: list[dict]) -> list[dict]:
+    """Add each match's input file coordinate (or null) from the export's file spans."""
+    from .evidence import file_locator
+    locate_file = file_locator(export)
+    for match in matches:
+        name, _, offset = (match.get("unit_address") or "").rpartition(":")
+        match["file"] = locate_file(name, int(offset, 16)) if name else None
+    return matches
+
 
 _HEX = re.compile(r"[0-9a-fA-F]{1,8}")
 
@@ -379,12 +401,13 @@ def _split_pointers(image: bytes, program: dict, units: list[ImageUnit], linear:
 
 
 def find_pointers(export: Path, target: str, *, kinds: tuple[str, ...] | None = None,
-                  limit: int | None = None) -> dict:
+                  limit: int | None = None, file_offsets: bool = False) -> dict:
     """Find stored addresses of a target, with optional 68k short or 6502 split pointer candidates.
 
     `relocated` says whether a loader relocation covers the stored segment word, short, or long. It is null for
     formats without relocations and for DOS near pointers, which relocations never cover.
     """
+    target = _expand(export, target)
     image, program, units = _load(export)
     resolved = resolve_address(program, units, target)
     linear = resolved["linear"]
@@ -457,7 +480,7 @@ def find_pointers(export: Path, target: str, *, kinds: tuple[str, ...] | None = 
     return {
         "target": locate(program, units, linear), "kinds": list(kinds), "count": len(hits), "counts": counts,
         "relocated": sum(1 for hit in hits if hit[4]), "has_relocations": relocations is not None,
-        "matches": matches,
+        "matches": _with_files(export, matches) if file_offsets else matches,
     }
 
 
@@ -483,6 +506,7 @@ def find_relocations(
         raise SearchError("size must be a positive integer")
     if type(offset) is not int or offset < 0 or (limit is not None and (type(limit) is not int or limit < 1)):
         raise SearchError("limit must be positive and offset nonnegative")
+    at, target = _expand(export, at), _expand(export, target)
     image, program, units = _load(export)
     image_format = program.get("format", "MZ")
     site_range = _range(program, units, at, size)
@@ -601,7 +625,7 @@ def lookup_symbols(
         matched = [row for row in symbols if fnmatch.fnmatchcase(fold(row["name"]), wanted)]
         page = matched if limit is None else matched[:limit]
         return {"name": name, "count": len(matched), "symbols": page}
-    linear = resolve_address(program, units, address)["linear"]
+    linear = resolve_address(program, units, _expand(export, address))["linear"]
     points = sorted((row for row in symbols if row["kind"] not in ("unit", "region")), key=lambda row: row["linear"])
     keys = [row["linear"] for row in points]
     index = bisect_right(keys, linear) - 1
