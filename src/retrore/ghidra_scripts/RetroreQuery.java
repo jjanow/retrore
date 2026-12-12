@@ -863,6 +863,7 @@ public class RetroreQuery extends GhidraScript {
             case "layout" -> layout(request, options);
             case "indirect" -> indirect(request, options);
             case "record-writes" -> recordWrites(request, options);
+            case "immediates" -> immediates(request, options);
             case "disasm" -> disassembly(request, options);
             case "project-summary" -> projectSummary(options);
             default -> addressQuery(command, request, options);
@@ -1011,7 +1012,7 @@ public class RetroreQuery extends GhidraScript {
         var report = new LinkedHashMap<String, Object>();
         var pages = new LinkedHashMap<String, Page>();
         if (command.equals("xrefs")) {
-            crossReferences(address, options, report, pages);
+            crossReferences(address, request.has("size") ? request.get("size").getAsInt() : 1, options, report, pages);
         } else {
             Function function = getFunctionContaining(address);
             if (function == null) {
@@ -1039,10 +1040,19 @@ public class RetroreQuery extends GhidraScript {
         return report;
     }
 
-    private void crossReferences(Address address, Options options, Map<String, Object> report, Map<String, Page> pages)
-            throws Exception {
+    private void crossReferences(Address address, int size, Options options, Map<String, Object> report,
+            Map<String, Page> pages) throws Exception {
         if (!currentProgram.getMemory().contains(address)) {
             throw new IllegalArgumentException("address outside the loaded image: " + address);
+        }
+        // With size, collect references to and from every byte of [address, address + size).
+        var range = new ArrayList<Address>();
+        for (int index = 0; index < size; index++) {
+            Address next = address.addNoWrap(index);
+            if (!currentProgram.getMemory().contains(next)) {
+                throw new IllegalArgumentException("address range leaves the loaded image at " + next);
+            }
+            range.add(next);
         }
         if (options.includes("address")) {
             report.put("address", addressRecord(address, options.compact()));
@@ -1050,19 +1060,23 @@ public class RetroreQuery extends GhidraScript {
         var manager = currentProgram.getReferenceManager();
         if (!options.direction().equals("outgoing") && options.includes("incoming")) {
             var incoming = new ArrayList<Reference>();
-            for (var reference : manager.getReferencesTo(address)) {
-                monitor.checkCancelled();
-                if (options.matches(reference)) {
-                    incoming.add(reference);
+            for (var target : range) {
+                for (var reference : manager.getReferencesTo(target)) {
+                    monitor.checkCancelled();
+                    if (options.matches(reference)) {
+                        incoming.add(reference);
+                    }
                 }
             }
             report.put("incoming", referenceRecords("incoming", incoming, options, pages));
         }
         if (!options.direction().equals("incoming") && options.includes("outgoing")) {
             var outgoing = new ArrayList<Reference>();
-            for (var reference : manager.getReferencesFrom(address)) {
-                if (options.matches(reference)) {
-                    outgoing.add(reference);
+            for (var source : range) {
+                for (var reference : manager.getReferencesFrom(source)) {
+                    if (options.matches(reference)) {
+                        outgoing.add(reference);
+                    }
                 }
             }
             report.put("outgoing", referenceRecords("outgoing", outgoing, options, pages));
@@ -1257,6 +1271,153 @@ public class RetroreQuery extends GhidraScript {
         record.put("prototype", function.getPrototypeString(false, true));
         record.put("calling_convention", function.getCallingConventionName());
         return record;
+    }
+
+    // ---- immediates: instructions whose immediate operand holds an address ------------------------------------
+
+    private record Immediate(Object address, String instruction, int operand, String segment, Routine function) {}
+    private record ImmediateSite(Instruction instruction, int operand, String segment) {}
+
+    private Map<Address, List<ImmediateSite>> immediateIndex;
+    private String immediateIndexKey;
+
+    private Map<String, Object> immediates(JsonObject request, Options options) throws Exception {
+        var segments = new TreeSet<Long>();
+        for (String segment : strings(request, "segments")) {
+            segments.add(Long.parseLong(segment, 16) * 16);
+        }
+        var index = immediateIndex(segments);
+        var rows = new ArrayList<Map<String, Object>>();
+        for (String input : strings(request, "addresses")) {
+            monitor.checkCancelled();
+            var row = new LinkedHashMap<String, Object>();
+            row.put("query", input);
+            try {
+                Address target = resolve(input);
+                var sites = index.getOrDefault(target, List.of());
+                int start = Math.min(options.offset(), sites.size());
+                int end = options.limit() == null ? sites.size() : Math.min(sites.size(), start + options.limit());
+                var found = new ArrayList<Immediate>();
+                for (var site : sites.subList(start, end)) {
+                    var instruction = site.instruction();
+                    found.add(new Immediate(addressRecord(instruction.getAddress(), options.compact()),
+                        instruction.toString(), site.operand(), site.segment(),
+                        routine(getFunctionContaining(instruction.getAddress()), options.compact())));
+                }
+                row.put("address", addressRecord(target, options.compact()));
+                row.put("instructions", found);
+                row.put("total", sites.size());
+            } catch (IllegalArgumentException | AddressOutOfBoundsException error) {
+                row.put("error", errorObject(error));
+            }
+            rows.add(row);
+        }
+        var report = new LinkedHashMap<String, Object>();
+        report.put("addresses", select(rows, options));
+        return report;
+    }
+
+    /**
+     * Index every immediate operand of 16 bits or more that carries no reference by the address it can hold.
+     * Segmented programs read the value as an offset from the code segment (the nearest given segment at or
+     * below the instruction, else the start of its block) and from DS where Ghidra tracked its value; flat
+     * programs read it as an address in the instruction's space. The index lasts until the program changes.
+     */
+    private Map<Address, List<ImmediateSite>> immediateIndex(TreeSet<Long> segments) throws Exception {
+        String key = currentProgram.getName() + "@" + currentProgram.getModificationNumber() + segments;
+        if (key.equals(immediateIndexKey)) {
+            return immediateIndex;
+        }
+        var index = new HashMap<Address, List<ImmediateSite>>();
+        var memory = currentProgram.getMemory();
+        var context = currentProgram.getProgramContext();
+        Register ds = currentProgram.getRegister("DS");
+        Register stack = currentProgram.getCompilerSpec().getStackPointer();
+        for (Instruction instruction : currentProgram.getListing().getInstructions(true)) {
+            monitor.checkCancelled();
+            Address at = instruction.getAddress();
+            // Returns pop a byte count, and stack adjustments add a frame size; neither holds an address.
+            var flow = instruction.getFlowType();
+            if (flow.isTerminal() || flow.isCall() || flow.isJump() || usesRegister(instruction, stack)) {
+                continue;
+            }
+            for (int operand = 0; operand < instruction.getNumOperands(); operand++) {
+                int type = instruction.getOperandType(operand);
+                if ((type & ghidra.program.model.lang.OperandType.SCALAR) == 0 || (type & (
+                        ghidra.program.model.lang.OperandType.ADDRESS | ghidra.program.model.lang.OperandType.DYNAMIC
+                        | ghidra.program.model.lang.OperandType.REGISTER)) != 0
+                        || instruction.getOperandReferences(operand).length > 0) {
+                    continue;
+                }
+                var scalar = instruction.getScalar(operand);
+                if (scalar == null || !encodesWord(instruction, operand)) {
+                    continue;
+                }
+                long value = scalar.getUnsignedValue();
+                var targets = new LinkedHashMap<Long, String>();
+                if (at instanceof ghidra.program.model.address.SegmentedAddress) {
+                    if (value > 0xffff) {
+                        continue;
+                    }
+                    Long base = segments.floor(at.getOffset());
+                    if (base == null || at.getOffset() - base > 0xffff) {
+                        MemoryBlock block = memory.getBlock(at);
+                        base = block == null ? null : block.getStart().getOffset();
+                    }
+                    if (base != null) {
+                        targets.put(base + value, "CS");
+                    }
+                    var dsValue = ds == null ? null : context.getValue(ds, at, false);
+                    if (dsValue != null) {
+                        targets.putIfAbsent(dsValue.longValue() * 16 + value, "DS");
+                    }
+                } else {
+                    targets.put(value, null);
+                }
+                for (var entry : targets.entrySet()) {
+                    Address target;
+                    try {
+                        target = at.getNewAddress(entry.getKey());
+                    } catch (AddressOutOfBoundsException error) {
+                        continue;
+                    }
+                    if (memory.contains(target)) {
+                        index.computeIfAbsent(target, ignored -> new ArrayList<>())
+                            .add(new ImmediateSite(instruction, operand, entry.getValue()));
+                    }
+                }
+            }
+        }
+        immediateIndex = index;
+        immediateIndexKey = key;
+        return index;
+    }
+
+    private static boolean usesRegister(Instruction instruction, Register register) {
+        if (register == null) {
+            return false;
+        }
+        for (int operand = 0; operand < instruction.getNumOperands(); operand++) {
+            var used = instruction.getRegister(operand);
+            if (used != null && used.getBaseRegister().equals(register.getBaseRegister())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // An immediate wide enough for an address spans at least 16 bits of the instruction; this skips byte
+    // immediates that Ghidra sign-extends, such as ADD AX,0x20 encoded as 83 C0 20.
+    private static boolean encodesWord(Instruction instruction, int operand) {
+        var mask = instruction.getPrototype().getOperandValueMask(operand);
+        if (mask == null) {
+            return false;
+        }
+        int bits = 0;
+        for (byte part : mask.getBytes()) {
+            bits += Integer.bitCount(part & 0xff);
+        }
+        return bits >= 16;
     }
 
     private Map<String, Object> functions(JsonObject request, Options options) throws Exception {

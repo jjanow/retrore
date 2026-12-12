@@ -54,6 +54,7 @@ from .search import (
     search_pattern,
 )
 from .case_chains import read_case_chain
+from .strings import DEFAULT_MIN_LENGTH, FORMS as STRING_FORMS, strings_report
 from .decode import FIELD_HELP, decode_table
 from .signatures import PASCAL_DGROUP_FILE
 from .trace import TraceError, import_trace
@@ -846,8 +847,8 @@ def _batch(args: argparse.Namespace) -> int:
     return int(bool(errors))
 
 
-_REGISTRY_COMMANDS = ("functions", "symbols", "inventory", "callgraph", "callpath", "context", "coverage", "layout", "indirect",
-                      "record-writes", "disasm", "project-summary")
+_REGISTRY_COMMANDS = ("functions", "symbols", "inventory", "callgraph", "callpath", "context", "coverage", "layout",
+                      "indirect", "record-writes", "immediates", "disasm", "project-summary")
 
 
 def _add_query_parser(commands: argparse._SubParsersAction, command: str) -> argparse.ArgumentParser:
@@ -1020,6 +1021,16 @@ def _registry_query(args: argparse.Namespace) -> int:
             print("Use --json for the full range.")
         if report["next_address"]:
             print(f"Continue at {_location(report['next_address'])}")
+    elif command == "immediates":
+        for row in report["addresses"]:
+            if "error" in row:
+                print(f"{row['query']}: {row['error']['message']}")
+                continue
+            print(f"{_location(row['address'])}  {row['total']} instructions")
+            for site in row["instructions"][:_PREVIEW_LIMIT]:
+                where = f"{site['segment']}  " if site["segment"] else ""
+                name = f"  {site['function']['name']}" if site["function"] else ""
+                print(f"  {_location(site['address'])}  {where}{site['instruction']}{name}")
     elif command == "project-summary":
         print(f"{report['program']}  {report['language']}  {report['function_count']} functions")
         _print_page(report, "units", [f"{row['name']}  {row['size']} bytes" for row in report["units"]])
@@ -1106,6 +1117,35 @@ def _relocs(args: argparse.Namespace) -> None:
         print(f"{row['unit_address']}  {row['address']}  -> {row['value']}  {target}".rstrip())
     if report["pagination"]["next_offset"] is not None:
         print("Use --json, --limit, and --offset for more.")
+
+
+def _strings(args: argparse.Namespace) -> None:
+    limit = args.limit if args.json or args.limit else _PREVIEW_LIMIT
+    report = strings_report(args.export, unit=args.unit, encodings=args.encoding, min_length=args.min_length,
+                            forms=args.form, limit=limit, offset=args.offset or 0, file_offsets=args.file_offsets,
+                            project=args.project, program=args.program, timeout=args.timeout)
+    if args.json:
+        print(json.dumps(report))
+        return
+    print(f"{report['count']} strings in {', '.join(report['encodings'])}")
+    for row in report["strings"]:
+        text = json.dumps(row["text"] if len(row["text"]) <= 60 else row["text"][:57] + "...", ensure_ascii=False)
+        detail = f"  {row['form']}" + (f" {row['encoding']}" if len(report["encodings"]) > 1 else "")
+        if (file := row.get("file")) is not None:
+            detail += f"  {file['member'] or file['source']}@{file['offset']:x}"
+        if "references" in row:
+            detail += f"  {row['reference_count']} refs" + (
+                f" ({', '.join(ref['from'] for ref in row['references'][:3])})" if row["references"] else "")
+        elif "references_error" in row:
+            detail += f"  refs: {row['references_error']['message']}"
+        if "immediates" in row and row["immediate_count"]:
+            detail += f"  {row['immediate_count']} immediates" + (
+                f" ({', '.join(site['from'] for site in row['immediates'][:3])})")
+        elif "immediates_error" in row:
+            detail += f"  immediates: {row['immediates_error']['message']}"
+        print(f"{row['unit_address']}  {text}{detail}")
+    if report["pagination"]["next_offset"] is not None:
+        print(f"Continue with --offset {report['pagination']['next_offset']} (or use --json and --limit).")
 
 
 def _values(ranges: list) -> str:
@@ -1778,6 +1818,8 @@ def main(argv: list[str] | None = None) -> int:
                                   help="return addresses as unit:offset strings where available")
         if name == "xrefs":
             query_parser.add_argument("--direction", choices=("incoming", "outgoing", "both"), help="select reference direction")
+            query_parser.add_argument("--size", type=int, metavar="N",
+                                      help="also list references to and from the next N-1 bytes (default 1)")
     for name in _REGISTRY_COMMANDS:
         _add_query_parser(commands, name)
     commands.choices["layout"].add_argument(
@@ -1897,6 +1939,26 @@ def main(argv: list[str] | None = None) -> int:
     relocs_parser.add_argument("--size", type=int, metavar="N", help="range size in bytes for --at and --target")
     relocs_parser.add_argument("--limit", type=int, metavar="N", help="maximum relocations")
     relocs_parser.add_argument("--offset", type=int, metavar="N", help="skip N relocations after filtering")
+    strings_parser = commands.add_parser("strings", help="list text strings in an export, with references from Ghidra")
+    strings_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")
+    strings_parser.add_argument("--unit", metavar="NAME", help="only strings in this unit")
+    strings_parser.add_argument("--encoding", action="append", choices=list(ENCODINGS),
+                                help="text encoding (repeatable; default: the platform's, without screen codes)")
+    strings_parser.add_argument("--min-length", type=int, default=DEFAULT_MIN_LENGTH, metavar="N",
+                                help=f"minimum characters (default {DEFAULT_MIN_LENGTH})")
+    strings_parser.add_argument("--form", action="append", choices=STRING_FORMS,
+                                help="only strings stored this way (repeatable; default: all)")
+    strings_parser.add_argument("--project", metavar="PROJECT", type=Path,
+                                help="Ghidra project: add the references to each listed string")
+    strings_parser.add_argument("--program", metavar="NAME", help="program in the project (default image.bin)")
+    strings_parser.add_argument("--timeout", type=_seconds, metavar="SECONDS",
+                                help="stop headless Ghidra after SECONDS (default: the larger of 600 and 60 per string)")
+    strings_parser.add_argument("--limit", type=int, metavar="N",
+                                help="maximum strings (default: all with --json, 100 with --project)")
+    strings_parser.add_argument("--offset", type=int, metavar="N", help="skip N strings after filtering")
+    strings_parser.add_argument("--file-offsets", action="store_true",
+                                help="give each string's input file offset (shown as SOURCE@OFFSET)")
+    strings_parser.add_argument("--json", action="store_true", help="print JSON")
     lookup_parser = commands.add_parser("lookup", help="find map symbols by name, or the nearest one to an address")
     lookup_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")
     lookup_target = lookup_parser.add_mutually_exclusive_group(required=True)
@@ -2086,6 +2148,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "relocs":
             _relocs(args)
+            return 0
+        if args.command == "strings":
+            _strings(args)
             return 0
         if args.command == "lookup":
             _lookup(args)

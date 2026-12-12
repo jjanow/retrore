@@ -72,6 +72,7 @@ QUERIES = {
             **_REFERENCE_OPTIONS,
             "direction": {"type": "string", "enum": ["incoming", "outgoing", "both"], "default": "both",
                           "description": "select reference direction"},
+            "size": _integer(1, 4096, "cover this many bytes from address, such as a string or record (default 1)"),
         },
         "fields": ["address", "incoming", "outgoing"],
         "fields_scope": "result",
@@ -262,6 +263,24 @@ QUERIES = {
                    "hits", "context"],
         "fields_scope": "record",
         "echo": ["address"],
+    },
+    "immediates": {
+        "description": "find instructions whose immediate operand holds an address, such as a string's offset",
+        "parameters": {
+            "addresses": {"type": "array", "minItems": 1, "maxItems": MAX_LOOKUPS, "items": _address(),
+                          "description": "addresses the immediates may hold"},
+            "segments": {"type": "array", "maxItems": 4096,
+                         "items": {"type": "string", "pattern": "[0-9a-fA-F]{1,4}",
+                                   "description": "hexadecimal segment"},
+                         "description": "DOS code segments: an instruction's CS is the nearest one at or below it "
+                                        "(default: the start of its unit)"},
+            **_paging(1000, 100, "instructions per address"),
+            "compact": _COMPACT,
+        },
+        "any_of": [["addresses"]],
+        "fields": ["address", "instructions", "total"],
+        "fields_scope": "record",
+        "echo": [],
     },
     "disasm": {
         "description": "read analyzed instructions, data, and gaps within one Ghidra memory block",
