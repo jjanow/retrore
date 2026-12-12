@@ -1007,6 +1007,8 @@ def serve(project: Path, idle: float | None = None, *, warm: bool = True) -> int
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), finish)
     print(f"retrore worker {os.getpid()} serving {host.project} on {host.address}", file=sys.stderr, flush=True)
+    from . import doctor
+    atexit.register(doctor.register("worker", host.project))  # lets `retrore doctor` find daemons on older code
     if warm:
         try:
             host.warm()
