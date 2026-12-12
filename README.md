@@ -149,7 +149,9 @@ It offers one tool per query command, `batch`, `annotate`, `compare`, `where_is`
 `relocations`, `lookup`, `bytes`, `address_map`, `info`, `load`, and `members`. Query tools take the request parameters as arguments, plus `project`,
 an optional exact Ghidra `program` name, and an optional `timeout` in seconds. `batch` takes `requests`,
 the same array `retrore batch` reads. `where_is` takes `export` and one of `bytes`, `string`, `constant`,
-or `pointer`. `bytes` and `address_map` take `export` and `address`. `compare` takes `before` and `after`
+or `pointer`.
+`strings` takes `export` and the CLI's options, with `encodings` and `forms` as arrays.
+`bytes` and `address_map` take `export` and `address`. `compare` takes `before` and `after`
 projects and the CLI's options. `annotate` takes `project`, `edits` (objects with `address`, `kind`,
 `value`, and for comments `comment_type`), `apply`, and `replace`. `case_chain`, `call`, and `decode` take `export`, `address`, and the CLI's
 options, with repeatable options as arrays (`args` as integers, `stubs` as `ADDR=POP,AX` strings). A call runs through the same validation and
@@ -1046,6 +1048,53 @@ Text output previews up to ten references or matches. Use `--json` for the full 
 `unit:offset` and linear addresses where available. Ghidra queries also report the address as
 displayed by the analyzed project.
 
+### Strings
+
+```sh
+.venv/bin/retrore strings --export out/pool --unit tpov_0085
+.venv/bin/retrore strings --export out/pool --form pascal --min-length 8 --limit 50 --json
+.venv/bin/retrore strings --export out/pool --project out/pool-project --limit 20 --json
+```
+
+`strings` lists the text stored in the file-backed bytes of each unit, in image order, without knowing
+the text in advance. It reads four forms:
+
+- `pascal`: a length byte, then exactly that many text bytes. Back-to-back constants are split, also
+  when a length byte is itself a printable character. Turbo Pascal stores constants just before the
+  code that uses them, so a length byte that covers only the start of a run still counts.
+- `zero`: a run followed by a zero byte.
+- `dollar`: a run ending in `$`, the DOS `INT 21h` function 09h form (DOS and PC-98 only).
+- `plain`: any other run.
+
+Each byte belongs to at most one string. Where readings overlap, the more specific form wins
+(`pascal`, then `zero`, `dollar`, and `plain`), then the longer string, then the earlier encoding.
+The address is the first stored byte, which is the length byte of a Pascal string. `size` counts
+the stored bytes including the length byte or terminator; `length` counts the characters of `text`,
+which excludes both.
+
+The default encodings are the platform's, as for `where-is --string`, except screen codes. C64 and
+Atari 8-bit screen codes give a character to almost every small byte value, so request them with
+`--encoding c64-screen` (repeatable). Text is printable ASCII, tab, CR, and LF, plus non-ASCII letters,
+digits, punctuation, and currency signs. Box drawing and the no-break space are left out. To keep code
+and tables out, a string needs three ASCII letters in a row, two different characters, and at most one
+non-ASCII character in four. A Shift-JIS string may instead hold two kana. `--min-length N` (default 4)
+counts characters other than tab, CR, and LF. Values below 3 bring back no shorter strings, because
+of the three-letter rule.
+Code bytes that happen to read as text still appear as short `plain` strings; raise `--min-length`
+or choose `--form` to skip them.
+
+Results are paged with `--limit` and `--offset`. `count` and `counts` (per encoding and form) cover
+all matching strings. Text output prints one line per string, ten by default. `--file-offsets` adds each
+string's input file coordinate.
+
+With `--project`, each listed string carries `references`: the incoming Ghidra references to any of
+its bytes (`from`, `to`, `type`, and the containing `function`), and `reference_count`. All strings on
+the page are looked up in one Ghidra session. With a project, a page holds 100 strings by default and
+at most 500. Ghidra records a reference when an instruction reads memory, as in `mov al, [msg]` once
+DS is known. A bare immediate such as `mov dx, offset msg` usually has no reference; find those
+with `where-is --pointer ADDR --pointer-kind near`. MCP clients use the `strings` tool with the same
+options (`encodings` and `forms` as arrays).
+
 ### Inspect bytes and source locations
 
 ```sh
@@ -1202,6 +1251,8 @@ On `xrefs`, `callers`, `callees`, and `func`, use `--limit N` and `--offset N` t
 list. The offsets start at zero and apply after filtering. `--ref-type TYPE` accepts an exact Ghidra
 reference type such as `READ` or `UNCONDITIONAL_CALL`, ignoring case. Repeat it to keep any of the
 specified types. `xrefs` accepts `--direction incoming` or `--direction outgoing` to select one list.
+`xrefs --size N` (1 to 4,096) covers the N bytes from the address, such as a whole string or record,
+and lists references to and from any of them.
 
 ```sh
 .venv/bin/retrore xrefs OV1:20bb --project out/phantasie-project --json \
