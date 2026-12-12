@@ -52,6 +52,45 @@ See the [release workflow](.github/workflows/release-ci.yml) for the exact CI se
 on the release candidate to test the same wheel on Linux and Windows; with `publish` it also tags the
 tested commit and publishes that wheel. The [release steps](docs/releasing.md) list the rest.
 
+### Check the installation and upgrade
+
+`retrore doctor` checks that the installation is ready and that nothing runs older code. It prints
+one line per check with its status (`ok`, `warn`, `error`, or `skipped`), and a fix for each check
+that is not `ok`. It exits with status 1 only when a check reports `error`.
+
+```sh
+.venv/bin/retrore doctor
+.venv/bin/retrore doctor --offline --json
+```
+
+| Check | What it reports |
+|---|---|
+| `python`, `dependencies` | The Python version and the installed versions of retrore's dependencies |
+| `ghidra`, `java` | The Ghidra version under `GHIDRA_HOME`, and the Java version from `JAVA_HOME` or `PATH` against the minimum that Ghidra declares |
+| `deployment` | The commit `tools/deploy.sh` installed against `main`, when run in a retrore clone or with `--repo CHECKOUT` |
+| `mcp servers`, `workers` | `retrore mcp` servers and worker daemons of the current user that started before the installed version, commit, or reinstall |
+| `release` | The installed version against the latest [GitHub release](https://github.com/jjanow/retrore/releases) |
+
+The release check sends one unauthenticated request to the GitHub API with a 3-second timeout.
+A failed request is a `warn`, and `--offline` skips it. retrore never downloads or installs anything
+itself. To upgrade, download the new wheel from the release page and install it into the same virtual
+environment, then reconnect MCP clients (`/mcp` in Claude Code), because a running server keeps the
+code it started with. For version 1.2.0:
+
+```sh
+.venv/bin/python -m pip install ./retrore-1.2.0-py3-none-any.whl
+```
+
+`retrore mcp` and `retrore worker serve` write a small record (`proc-PID.json`, with the installed
+version, commit, and install time) to the worker directory described under
+[persistent query workers](#persistent-query-workers), and remove it when they exit. Doctor compares
+those records with the installation on disk. Servers started by retrore 1.2.0 or older write no record
+and are not listed. An editable install (`pip install -e`) keeps the same metadata when its source
+changes, so doctor cannot tell its servers apart. A running MCP server also checks the installation,
+at most every 10 seconds as it answers tool calls, and adds a one-time text note to the tool result when a newer version or commit is
+installed. The MCP `doctor` tool returns the same report and skips the release check unless called
+with `offline: false`.
+
 ### Try a synthetic program
 
 From the checkout, generate a tiny Commodore 64 PRG with a two-byte load address and a routine
@@ -135,7 +174,8 @@ Agents that work better with typed tools can use the [agent adapter](#agent-adap
 `retrore schema --json` prints a JSON Schema (draft 2020-12) of the query contract, generated from
 the query registry. `$defs` holds one request schema per query command (`decomp_request`,
 `xrefs_request`, …), `request` (any one of them, discriminated by `command`), `batch` (a nonempty
-array of requests), `error`, and `error_report` (the `--json` error object). The top-level
+array of requests), `error`, `error_report` (the `--json` error object), and `doctor_report` (the
+output of [`retrore doctor --json`](#check-the-installation-and-upgrade)). The top-level
 `contract` and `commands` keys give the contract version and a summary of each command. Plain
 `retrore schema` lists the commands. The schema expresses every check except the combined cap of
 256 `functions` lookups, which it records as `x-retrore-max-total-items`.
@@ -146,7 +186,7 @@ array of requests), `error`, and `error_report` (the `--json` error object). The
 
 `retrore mcp` serves the same queries to [MCP](https://modelcontextprotocol.io) clients over stdio.
 It offers one tool per query command, `batch`, `annotate`, `compare`, `where_is`, `case_chain`, `call`, `decode`,
-`relocations`, `lookup`, `bytes`, `address_map`, `info`, `load`, and `members`. Query tools take the request parameters as arguments, plus `project`,
+`relocations`, `lookup`, `bytes`, `address_map`, `info`, `load`, `members`, and `doctor`. Query tools take the request parameters as arguments, plus `project`,
 an optional exact Ghidra `program` name, and an optional `timeout` in seconds. `batch` takes `requests`,
 the same array `retrore batch` reads. `where_is` takes `export` and one of `bytes`, `string`, `constant`,
 or `pointer`. `bytes` and `address_map` take `export` and `address`. `compare` takes `before` and `after`
@@ -184,6 +224,7 @@ whenever `main` moves in that clone (log in `~/.local/share/retrore/deploy.log`;
 is in `COMMIT` there). Running MCP servers keep the code they started with, so reconnect `retrore` in
 Claude Code's `/mcp` menu, or start a new session, after an update. Rerun the script to deploy by hand.
 `RETRORE_DEPLOY_DIR`, `RETRORE_DEPLOY_BRANCH`, `RETRORE_BIN_DIR`, and `GHIDRA_HOME` override the defaults.
+`retrore doctor` run in the clone reports a deployment behind `main` and servers still running older code.
 
 The server supports clients that open with `initialize` (MCP 2025-11-25 and earlier) and clients
 that send the protocol version with each request (MCP 2026-07-28). Some tool-calling APIs reject
