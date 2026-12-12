@@ -285,7 +285,7 @@ def _annotate_tool() -> dict:
                         "description": "hexadecimal unit:offset, seg:off, or flat address"},
             "kind": {"enum": ["function", "label", "comment"],
                      "description": "function renames the function starting at address; label adds a global "
-                                    "label (code or data); comment adds a comment"},
+                                    "label for code or data, not at a function entry; comment adds a comment"},
             "value": {"type": "string", "minLength": 1, "description": "the name, or the comment text"},
             "comment_type": {"enum": list(COMMENT_TYPES), "description": "comment placement (default pre)"},
         },

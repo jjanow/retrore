@@ -488,6 +488,35 @@ def test_worker_stop_needs_a_project_or_all(capsys):
 
 
 @pytest.mark.skipif(not os.environ.get("GHIDRA_HOME"), reason="set GHIDRA_HOME to run the Ghidra integration test")
+def test_annotate_previews_in_the_worker_and_applies_after_stopping_it(tmp_path, capsys):
+    from retrore.annotations import annotate
+    source, export, project = tmp_path / "demo.prg", tmp_path / "export", tmp_path / "project"
+    source.write_bytes(bytes.fromhex("00c0 2004c060 a907 8d20d060"))
+    assert main(["load", str(source), "--entry", "c000", "-o", str(export)]) == 0
+    assert main(["ghidra", "import", str(export), str(project), "--json"]) == 0
+    capsys.readouterr()
+    edits = [{"address": "c004", "kind": "function", "value": "set_border"},
+             {"address": "c009", "kind": "label", "value": "border_done"},
+             {"address": "c006", "kind": "comment", "comment_type": "eol", "value": "border"}]
+    with worker.hosting("test"):
+        assert ghidra.query(project, {"command": "decomp", "address": "c004"})["name"] == "FUN_c004"
+        starts, pid = worker.STARTS, worker.status(project)["ghidra_pid"]
+        preview = annotate(project, edits)
+        assert preview["additions"] == 3 and not preview["applied"]
+        assert worker.STARTS == starts and worker.status(project)["ghidra_pid"] == pid
+        assert annotate(project, edits, apply=True)["applied"]
+        _wait_dead(pid)
+        decompiled = ghidra.query(project, {"command": "decomp", "address": "c004"})
+        assert decompiled["name"] == "set_border" and worker.STARTS == starts + 1
+        again = annotate(project, edits, apply=True)
+        assert again["applied"] and again["additions"] == 0 and again["unchanged"] == 3
+        assert worker.STARTS == starts + 1
+        with pytest.raises(GhidraError, match="use kind function"):
+            annotate(project, [{"address": "c000", "kind": "label", "value": "start_label"}])
+        assert ghidra.query(project, {"command": "decomp", "address": "c000"})["name"] == "FUN_c000"
+
+
+@pytest.mark.skipif(not os.environ.get("GHIDRA_HOME"), reason="set GHIDRA_HOME to run the Ghidra integration test")
 def test_real_worker_matches_one_shot_queries(tmp_path, monkeypatch, capsys):
     # The README walkthrough program: JSR $C004, RTS; LDA #$07; STA $D020; RTS.
     source, export, project = tmp_path / "demo.prg", tmp_path / "export", tmp_path / "project"

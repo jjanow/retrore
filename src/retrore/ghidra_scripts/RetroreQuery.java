@@ -247,10 +247,15 @@ public class RetroreQuery extends GhidraScript {
             if (block == null) {
                 throw new IllegalArgumentException("address " + text + " is outside every unit");
             }
+            String kind = edit.get("kind").getAsString();
+            // Ghidra turns a global label at a function entry into the function's name, so say which kind to use.
+            if (kind.equals("label") && currentProgram.getListing().getFunctionAt(address) != null) {
+                throw new IllegalArgumentException("a function starts at " + text + "; use kind function to name it");
+            }
             var row = new LinkedHashMap<String, Object>();
             row.put("unit", block.getName());
             row.put("offset", address.subtract(block.getStart()));
-            row.put("kind", edit.get("kind").getAsString());
+            row.put("kind", kind);
             row.put("value", edit.get("value").getAsString());
             if (edit.has("comment_type")) {
                 row.put("comment_type", edit.get("comment_type").getAsString());

@@ -1312,7 +1312,7 @@ makes the result `conflict`. Missing or truncated evidence otherwise makes it `u
 
 `annotate` records what an agent has worked out, so later `decomp`, `callers`, and `context` output
 uses the names. `--function ADDR=NAME` renames the function that starts at ADDR, `--label ADDR=NAME`
-adds a global label for code or data, and `--plate`, `--pre`, `--eol`, and `--post ADDR=TEXT` add
+adds a global label for code or data (not at a function entry; use `--function` there), and `--plate`, `--pre`, `--eol`, and `--post ADDR=TEXT` add
 comments. Addresses take the same forms as queries. `--edits FILE` reads a JSON list of
 `{"address", "kind", "value", "comment_type"}` objects with kind `function`, `label`, or `comment`
 (the MCP tool's `edits`); options add to it. Up to 256 edits per call.
