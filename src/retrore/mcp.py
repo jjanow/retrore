@@ -27,6 +27,7 @@ from .cli import (
 )
 from .containers import inspect_members
 from .errors import CONTRACT_VERSION
+from .case_chains import read_case_chain
 from .compare import DEFAULT_LIMIT as COMPARE_LIMIT, MAX_LIMIT as COMPARE_MAX_LIMIT, compare_projects
 from .evidence import ADDRESS_SPACES, FILE_OFFSET_KINDS, MAX_BYTES, inspect_bytes, map_address
 from .ghidra import QUERY_TIMEOUT, GhidraError, cancellable, check_cancelled, check_timeout, query, query_batch
@@ -250,6 +251,37 @@ _ADDRESS_TEXT = {"type": "string", "minLength": 1,
                                 "input file, such as GAME.OVR@3cab)"}
 
 
+def _case_chain_tool() -> dict:
+    return {
+        "name": "case_chain",
+        "title": "retrore case-chain",
+        "description": "Read a compare chain, a case or switch compiled to compares and conditional jumps instead "
+                       "of a jump table, from an export of a 16-bit x86 program, as `retrore case-chain --json` "
+                       "does. Give the first compare or a routine entry shortly before it. Returns the selector "
+                       "operand and the instruction that loaded it, each case's values as inclusive ranges with "
+                       "its target and first call, and the default target with the values left over. Handles "
+                       "cmp/jcc runs, ranges, signed compares, dec and sub chains, and jump hops.",
+        "inputSchema": {
+            "$schema": DIALECT,
+            "type": "object",
+            "properties": {
+                "export": _EXPORT, "address": _ADDRESS_TEXT,
+                "limit": {"type": "integer", "minimum": 1, "description": "maximum cases"},
+            },
+            "required": ["export", "address"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _call_case_chain(arguments: dict) -> dict:
+    export = _export_arguments("case_chain", arguments, {"address", "limit"})
+    address = _optional(arguments, "address", str)
+    if address is None:
+        raise InvalidArguments("address is required")
+    return read_case_chain(export, address, limit=_optional(arguments, "limit", int))
+
+
 def _relocations_tool() -> dict:
     return {
         "name": "relocations",
@@ -441,12 +473,12 @@ def _call_program(command: str, arguments: dict) -> dict:
 def tools() -> list[dict]:
     """Return every tool definition in a stable order."""
     definitions = query_definitions()
-    reserved = {"batch", "compare", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
+    reserved = {"batch", "compare", "case_chain", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
     if reserved:
         raise RuntimeError(f"query names collide with adapter tools: {', '.join(sorted(reserved))}")
     document = query_schema()
     return [*(_query_tool(command, definition, document) for command, definition in definitions.items()),
-            _batch_tool(document), _compare_tool(), _where_is_tool(), _relocations_tool(), _lookup_tool(),
+            _batch_tool(document), _compare_tool(), _where_is_tool(), _case_chain_tool(), _relocations_tool(), _lookup_tool(),
             *map(_evidence_tool, _EXPORT_EVIDENCE), *map(_program_tool, _PROGRAM_TOOLS)]
 
 
@@ -607,6 +639,8 @@ def call_tool(name: str, arguments: dict) -> dict:
         run = _call_relocations
     elif name == "compare":
         run = _call_compare
+    elif name == "case_chain":
+        run = _call_case_chain
     elif name == "lookup":
         run = _call_lookup
     elif name in _EXPORT_EVIDENCE:

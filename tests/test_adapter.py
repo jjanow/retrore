@@ -270,7 +270,7 @@ def test_batch_schema_rejects_invalid_arrays():
 def test_tool_schemas_follow_the_registry():
     document = query_schema()
     listed = {tool["name"]: tool for tool in tools()}
-    assert list(listed) == [*QUERIES, "batch", "compare", "where_is", "relocations", "lookup", "bytes", "address_map",
+    assert list(listed) == [*QUERIES, "batch", "compare", "where_is", "case_chain", "relocations", "lookup", "bytes", "address_map",
                             "info", "load", "members"]
     for command in QUERIES:
         request, schema = document["$defs"][f"{command}_request"], listed[command]["inputSchema"]

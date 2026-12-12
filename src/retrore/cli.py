@@ -53,6 +53,7 @@ from .search import (
     ENCODINGS, POINTER_KINDS, WIDTHS, SearchError, find_bytes, find_pointers, find_relocations, find_text, lookup_symbols,
     search_pattern,
 )
+from .case_chains import read_case_chain
 from .signatures import PASCAL_DGROUP_FILE
 from .trace import TraceError, import_trace
 from .toolchain import ToolchainError, import_linker_map, import_signatures
@@ -1012,6 +1013,31 @@ def _relocs(args: argparse.Namespace) -> None:
         print("Use --json, --limit, and --offset for more.")
 
 
+def _values(ranges: list) -> str:
+    return ",".join(f"{low:x}" if low == high else f"{low:x}-{high:x}" for low, high in ranges)
+
+
+def _case_chain(args: argparse.Namespace) -> None:
+    report = read_case_chain(args.export, args.address, limit=args.limit)
+    if args.json:
+        print(json.dumps(report))
+        return
+    selector = report["selector"]
+    source = f" from {selector['load']['instruction']}" if selector["load"] else ""
+    print(f"{report['case_count']} cases, {report['value_count']} values on {selector['operand']} "
+          f"({selector['width']}-bit){source}, chain at {report['chain_start']['unit_address']}")
+    for row in report["cases"]:
+        call = row.get("first_call")
+        detail = f"  call {call.get('unit_address') or call.get('address') or call['instruction']}" if call else ""
+        print(f"{_values(row['values']):>12}  {row['target']['unit_address'] or row['target']['address']}{detail}")
+    if report["default"] is not None:
+        default = report["default"]
+        print(f"     default  {default['target']['unit_address'] or default['target']['address']}  "
+              f"({_values(default['values'])})")
+    if report.get("truncated"):
+        print("Use --json or a larger --limit for all cases.")
+
+
 def _lookup(args: argparse.Namespace) -> None:
     report = lookup_symbols(args.export, name=args.name, address=args.address, ignore_case=args.ignore_case,
                             limit=None if args.json else _PREVIEW_LIMIT)
@@ -1715,6 +1741,12 @@ def main(argv: list[str] | None = None) -> int:
     lookup_target.add_argument("--address", metavar="ADDR",
                                help="report the nearest symbol at or below ADDR (also SOURCE@OFFSET)")
     lookup_parser.add_argument("--ignore-case", action="store_true", help="match names ignoring case")
+    cases_parser = commands.add_parser(
+        "case-chain", help="read a compare chain (a case or switch compiled to compares) as a value table")
+    cases_parser.add_argument("address", metavar="ADDR",
+                              help="the first compare, or a routine entry shortly before it (also SOURCE@OFFSET)")
+    cases_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")
+    cases_parser.add_argument("--limit", type=int, metavar="N", help="maximum cases to list")
     map_parser = commands.add_parser("address-map", help="map a location across export address spaces")
     map_parser.add_argument("address", metavar="ADDR",
                             help="hexadecimal address or offset; with the default --from logical also SOURCE@OFFSET")
@@ -1784,7 +1816,7 @@ def main(argv: list[str] | None = None) -> int:
                               help="place a unit at a linear runtime address or mark it unmapped")
     trace_parser.add_argument("--apply", action="store_true", help="apply reviewed trace additions to the Ghidra project")
     for command in (import_parser, decomp_parser, gaps_parser, batch_parser, search_parser, call_parser, fixture_parser,
-                    trace_parser, relocs_parser, lookup_parser):
+                    trace_parser, relocs_parser, lookup_parser, cases_parser):
         command.add_argument("--json", action="store_true", help="print JSON")
     for command in (import_parser, decomp_parser, gaps_parser, batch_parser, *map(commands.choices.get, address_queries),
                     *map(commands.choices.get, _REGISTRY_COMMANDS), trace_parser):
@@ -1865,6 +1897,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "lookup":
             _lookup(args)
+            return 0
+        if args.command == "case-chain":
+            _case_chain(args)
             return 0
         if args.command == "address-map":
             report = map_address(args.export, args.address, space=args.space, source=args.source, member=args.member,
