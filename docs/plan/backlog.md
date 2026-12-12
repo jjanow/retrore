@@ -16,12 +16,12 @@ waits for the 1.3.0 release.
 1. Done. Release steps: no local full Ghidra suite before a release; CI owns the full run on the tested wheel.
 2. Done. Parallel tests with `pytest-xdist`: two local splits passed (`-n 8` 9 min 23 s, `-n 6` 8 min 48 s,
    both 610 passed, 95 skipped; serial 24 min 56 s). Release CI runs `-n auto`. No test needed a serial mark.
-3. Deferred (user to confirm). Sharing Ghidra imports: only a trivial C64 import was timed (about 5 s); the
+3. Deferred; revisit after the first tiered CI run (the 1.3.0 release; user, 2026-12-12). Sharing Ghidra imports: only a trivial C64 import was timed (about 5 s); the
    larger DOS and X68k imports were not. The duration profile suggests the slow tests spend their time
    in repeated headless launches (annotation scripts, queries, compare), not imports. Most imports in the
    named files are of distinct programs and many tests mutate their project. Copying a project to a new
    name does work, if needed later. The parallel run is bounded by `test_layout_recovers_a_record_array`
-   (about 2 min). Revisit if the first tiered CI run is still slow on Linux.
+   (about 2 min). Revisit if that run is still slow on Linux.
 4. Done. CI tiers: Linux runs the smoke test (`tools/smoke_test.py`) and the full suite with Ghidra in
    parallel; Windows runs the suite without Ghidra, the smoke test, and the worker and MCP Ghidra tests.
    Other Ghidra tests (including paths with spaces) now run on Linux only.

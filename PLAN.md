@@ -58,8 +58,7 @@ None.
 
 ## Open questions for the user
 
-- REL-1 step 3 (share Ghidra imports between tests) is deferred, not done: only a trivial import was timed.
-  Drop it, or revisit after the first tiered CI run?
+None.
 
 ## Last session
 
@@ -67,6 +66,6 @@ None.
 full Ghidra suite with `pytest -n auto`; Windows runs the suite without Ghidra, the smoke test, and the worker
 and MCP Ghidra tests. `-f publish=true` tags the tested commit and publishes the wheel with
 `docs/release-notes/X.Y.Z.md`. Second parallel split passed locally (`-n 6`: 610 passed, 95 skipped, 8 min 48 s).
-Deferred shared imports (step 3, open question): a trivial import takes about 5 s, headless launches dominate. Checked with actionlint
+Deferred shared imports (step 3; revisit after the first tiered CI run): a trivial import takes about 5 s, headless launches dominate. Checked with actionlint
 and shellcheck; the new workflow has not run on GitHub yet (no CI without a release). Resume with 1.3.0
 (AGENT-1 to AGENT-4), then release it and time it to close REL-1.
