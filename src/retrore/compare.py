@@ -1,6 +1,7 @@
 """Compare functions from two read-only Ghidra listings."""
 
 from collections import defaultdict
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from . import ghidra
@@ -11,6 +12,10 @@ MAX_LIMIT = 1000
 _CANDIDATE_LIMIT = 8
 _EVIDENCE_LIMIT = 8
 _MIN_BODY_INSTRUCTIONS = 3
+# Equal bodies up to constants pair only when long enough that a shared shape is unlikely by chance.
+_MIN_SKELETON_INSTRUCTIONS = 12
+# Aligned or ordered neighbors pair only when their sizes are within this factor of each other.
+_SIZE_RATIO = 1.5
 
 
 def compare_projects(before: Path, after: Path, *, before_program: str = "image.bin",
@@ -42,6 +47,16 @@ def _stable_name(function: dict) -> str | None:
 
 def _fingerprint(function: dict) -> str | None:
     return function["fingerprint"] if function["instructions"] >= _MIN_BODY_INSTRUCTIONS else None
+
+
+def _skeleton(function: dict) -> str | None:
+    skeleton = function.get("skeleton")
+    return skeleton if skeleton and function["instructions"] >= _MIN_SKELETON_INSTRUCTIONS else None
+
+
+def _similar_size(first: dict, second: dict) -> bool:
+    small, large = sorted((first["instructions"], second["instructions"]))
+    return small > 0 and large <= small * _SIZE_RATIO
 
 
 def _index(functions: dict, key) -> dict:
@@ -92,6 +107,85 @@ def _semantic_key(function: dict) -> tuple | None:
     if len(constants) < 2 or len(operations) < 3 or sum(operations.values()) < 4:
         return None
     return tuple(sorted(operations.items())), tuple(branches), tuple(constants)
+
+
+def _claim(pairs: dict, left: dict, right: dict, source: str, destination: str, matched_by: str) -> None:
+    pairs[source] = destination, matched_by
+    del left[source]
+    del right[destination]
+
+
+def _aligned_calls(first: dict, second: dict, left: dict, right: dict, pairs: dict) -> int:
+    """Pair unpaired callees that sit at the same place in the ordered call lists of a paired caller."""
+    added = 0
+    proposals = defaultdict(set)
+    for source, (destination, _) in list(pairs.items()):
+        old = first[source].get("call_order")
+        new = second[destination].get("call_order")
+        if not old or not new:
+            continue
+        # Paired callees compare by their pair. Other calls get distinct tokens, so they only align by position
+        # inside a run between two paired calls.
+        old_tokens = [pairs[call][0] if call in pairs else ("before", index) for index, call in enumerate(old)]
+        new_tokens = [call if call in second and call not in right else ("after", index)
+                      for index, call in enumerate(new)]
+        matcher = SequenceMatcher(None, old_tokens, new_tokens, autojunk=False)
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag != "replace" or i2 - i1 != j2 - j1:
+                continue
+            for callee, candidate in zip(old[i1:i2], new[j1:j2]):
+                if callee in left and candidate in right and _similar_size(left[callee], right[candidate]):
+                    proposals[callee].add(candidate)
+    claimed = defaultdict(set)
+    for callee, candidates in proposals.items():
+        for candidate in candidates:
+            claimed[candidate].add(callee)
+    for callee, candidates in sorted(proposals.items()):
+        candidate = next(iter(candidates))
+        if len(candidates) == 1 and len(claimed[candidate]) == 1 and callee in left and candidate in right:
+            _claim(pairs, left, right, callee, candidate, "aligned_calls")
+            added += 1
+    return added
+
+
+def _unit_order(first: dict, second: dict, left: dict, right: dict, pairs: dict) -> int:
+    """Pair unpaired routines in order between two consecutive pairs that share a before and an after unit."""
+    added = 0
+    anchors = defaultdict(list)
+    for source, (destination, _) in pairs.items():
+        old, new = first[source], second[destination]
+        if old["unit"] is not None and new["unit"] is not None and old["instructions"] and new["instructions"]:
+            anchors[old["unit"], new["unit"]].append((old["offset"], new["offset"]))
+
+    def between(functions: dict, unit: str, low: int, high: int) -> list[dict]:
+        return sorted((function for function in functions.values()
+                       if function["unit"] == unit and low < function["offset"] < high),
+                      key=lambda function: function["offset"])
+
+    for (old_unit, new_unit), points in anchors.items():
+        points.sort()
+        # Keep only anchors whose after offsets rise with their before offsets.
+        ordered = [point for index, point in enumerate(points)
+                   if all(other[1] < point[1] for other in points[:index])
+                   and all(other[1] > point[1] for other in points[index + 1:])]
+        for (old_low, new_low), (old_high, new_high) in zip(ordered, ordered[1:]):
+            # Every routine in the gap counts, paired or not, so a pair made elsewhere cannot shift the order.
+            old_gap = between(first, old_unit, old_low, old_high)
+            new_gap = between(second, new_unit, new_low, new_high)
+            if (not old_gap or len(old_gap) != len(new_gap)
+                    or any(old["id"] not in left or new["id"] not in right for old, new in zip(old_gap, new_gap))):
+                continue
+            old_span, new_span = old_high - old_low, new_high - new_low
+
+            def placed_alike(old: dict, new: dict) -> bool:
+                # A routine Ghidra missed on one side shifts the rest; compare where each sits in its gap.
+                return abs((old["offset"] - old_low) / old_span - (new["offset"] - new_low) / new_span) <= 0.25
+
+            if all(_similar_size(old, new) and placed_alike(old, new) for old, new in zip(old_gap, new_gap)):
+                for old, new in zip(old_gap, new_gap):
+                    _claim(pairs, left, right, old["id"], new["id"], "unit_order")
+                    added += 1
+    return added
 
 
 def _routine(function: dict) -> dict:
@@ -207,6 +301,7 @@ def _compare(before: dict, after: dict, limit: int, offset: int) -> dict:
 
             pair_unique(source_location, source_location, "same_executable_location")
         pair_unique(_fingerprint, _fingerprint, "normalized_instructions")
+        pair_unique(_skeleton, _skeleton, "instructions_except_constants")
 
     def contexts():
         return _contexts(first, {identifier: identifier for identifier in pairs}), _contexts(
@@ -224,6 +319,10 @@ def _compare(before: dict, after: dict, limit: int, offset: int) -> dict:
         left_context, right_context = contexts()
     pair_unique(lambda function: _context_key(left_context[function["id"]]),
                 lambda function: _context_key(right_context[function["id"]]), "call_graph_and_data")
+    if same_language:
+        # Spread from the pairs found so far until neither neighbor rule adds one.
+        while _aligned_calls(first, second, left, right, pairs) + _unit_order(first, second, left, right, pairs):
+            pass
     if not same_language:
         pair_unique(_semantic_key, _semantic_key, "pcode_shape")
     left_context, right_context = contexts()
@@ -279,6 +378,7 @@ def _compare(before: dict, after: dict, limit: int, offset: int) -> dict:
         )]
         if same_language:
             keys.append(("normalized_instructions", _fingerprint, _fingerprint))
+            keys.append(("instructions_except_constants", _skeleton, _skeleton))
         else:
             keys.append(("pcode_shape", _semantic_key, _semantic_key))
         groups = [(reason, key, _index(target, other)) for reason, key, other in keys]

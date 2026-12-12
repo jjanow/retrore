@@ -270,8 +270,8 @@ def test_batch_schema_rejects_invalid_arrays():
 def test_tool_schemas_follow_the_registry():
     document = query_schema()
     listed = {tool["name"]: tool for tool in tools()}
-    assert list(listed) == [*QUERIES, "batch", "where_is", "relocations", "lookup", "bytes", "address_map", "info", "load",
-                            "members"]
+    assert list(listed) == [*QUERIES, "batch", "compare", "where_is", "relocations", "lookup", "bytes", "address_map",
+                            "info", "load", "members"]
     for command in QUERIES:
         request, schema = document["$defs"][f"{command}_request"], listed[command]["inputSchema"]
         assert schema["$schema"] == DIALECT and schema["type"] == "object"
@@ -668,3 +668,22 @@ def test_mcp_calls_run_concurrently_and_cancel(tmp_path):
         # Cancelled calls send no response.
         assert process.stdout.read() == ""
         process.stdout.close()
+
+
+def test_compare_tool_passes_options_and_checks_arguments(monkeypatch, tmp_path):
+    from retrore import mcp
+    seen = {}
+
+    def fake(before, after, **options):
+        seen.update(before=before, after=after, **options)
+        return {"comparison_version": 1, "matches": []}
+
+    monkeypatch.setattr(mcp, "compare_projects", fake)
+    project = str(tmp_path / "p")
+    result = mcp.call_tool("compare", {"before": project, "after": project + ".gpr", "limit": 5, "storage": True})
+    assert not result["isError"] and result["structuredContent"]["matches"] == []
+    assert seen["before"] == Path(project) and seen["limit"] == 5 and seen["offset"] == 0
+    assert seen["storage"] and not seen["semantics"] and seen["after_program"] == "image.bin"
+    for arguments in ({"before": project}, {"before": project, "after": project, "extra": 1},
+                      {"before": project, "after": project, "limit": "5"}):
+        assert mcp.call_tool("compare", arguments)["isError"]

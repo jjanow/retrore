@@ -183,3 +183,55 @@ def test_compare_projects_normalizes_moved_operands_and_flags_changed_body(tmp_p
     assert changed["matched_by"] == "call_graph_and_data"
     assert (changed["before"]["offset"], changed["after"]["offset"]) == (0x10, 0x10)
     assert changed["evidence"]["shared"]["callers"]["count"] == 2
+
+
+def _sized(identifier, body, size, *, unit="text", skeleton=None, calls=(), name=None):
+    return _routine(identifier, body, name=name, calls=calls) | {
+        "unit": unit, "instructions": size, "skeleton": skeleton or body + "-shape", "call_order": list(calls)}
+
+
+def test_constant_changes_pair_long_bodies_only():
+    before = _listing("x86", _sized("10", "a1", 20, skeleton="long"), _sized("20", "b1", 5, skeleton="short"))
+    after = _listing("x86", _sized("110", "a2", 20, skeleton="long"), _sized("120", "b2", 5, skeleton="short"))
+    report = _compare(before, after, 100, 0)
+    match, = report["matches"]
+    assert (match["before"]["address"], match["after"]["address"]) == ("10", "110")
+    assert match["matched_by"] == "instructions_except_constants" and match["status"] == "changed_candidate"
+    assert [(row["address"], row["candidate_count"]) for row in report["unpaired_before"]] == [("20", 0)]
+
+
+def test_aligned_callees_and_unit_order_spread_from_known_pairs():
+    # 10 and 110 pair by name. Their second callees differ in body but sit between paired calls.
+    before = _listing(
+        "x86",
+        _sized("10", "main1", 30, name="main", calls=("20", "30", "40")),
+        _sized("20", "x", 8, unit="lib"), _sized("30", "y1", 10, unit="lib"), _sized("40", "z", 8, unit="lib"),
+        _sized("50", "p", 9, unit="lib"), _sized("60", "q1", 6, unit="lib"), _sized("70", "r", 9, unit="lib"),
+        _sized("80", "lonely", 4, unit="lib"), _sized("90", "end", 9, unit="lib"))
+    after = _listing(
+        "x86",
+        _sized("110", "main2", 30, name="main", calls=("120", "130", "140")),
+        _sized("120", "x", 8, unit="lib2"), _sized("130", "y2", 12, unit="lib2"), _sized("140", "z", 8, unit="lib2"),
+        _sized("150", "p", 9, unit="lib2"), _sized("160", "q2", 7, unit="lib2"), _sized("170", "r", 9, unit="lib2"),
+        _sized("175", "other", 40, unit="lib2"), _sized("180", "lonely2", 4, unit="lib2"),
+        _sized("190", "end", 9, unit="lib2"))
+    report = _compare(before, after, 100, 0)
+    found = {row["before"]["address"]: (row["after"]["address"], row["matched_by"]) for row in report["matches"]}
+    assert found["30"] == ("130", "aligned_calls")
+    assert found["60"] == ("160", "unit_order")
+    # Between 70 and 90 the after side has two routines and the before side one, so 80 stays unpaired.
+    assert "80" not in found
+
+
+def test_aligned_calls_need_a_similar_size():
+    before = _listing("x86", _sized("10", "m", 30, name="main", calls=("20",)), _sized("20", "small", 4))
+    after = _listing("x86", _sized("110", "m2", 30, name="main", calls=("120",)), _sized("120", "big", 40))
+    assert [row["before"]["address"] for row in _compare(before, after, 100, 0)["matches"]] == ["10"]
+
+
+def test_unit_order_rejects_a_routine_at_a_different_place_in_its_gap():
+    # Ghidra found 30 on one side but its counterpart near the end of the gap was missed on the other.
+    before = _listing("x86", _sized("10", "a", 9), _sized("30", "b1", 9), _sized("80", "c", 9))
+    after = _listing("x86", _sized("110", "a", 9), _sized("170", "b2", 9), _sized("180", "c", 9))
+    assert [row["matched_by"] for row in _compare(before, after, 100, 0)["matches"]] == [
+        "normalized_instructions", "normalized_instructions"]

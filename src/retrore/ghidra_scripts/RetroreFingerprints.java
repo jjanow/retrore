@@ -33,7 +33,8 @@ import java.util.TreeSet;
 
 public class RetroreFingerprints extends GhidraScript {
     private record Shape(String id, String name, String stableName, String address, String unit, Long offset,
-            int instructions, String fingerprint, String rawSha256, TreeSet<String> calls,
+            int instructions, String fingerprint, String skeleton, String rawSha256, TreeSet<String> calls,
+            List<String> callOrder,
             TreeSet<String> externalCalls, TreeSet<String> data, List<Long> instructionOffsets,
             List<Location> instructionSites, SemanticProfile semantics) {}
     private record SemanticProfile(Map<String, Integer> operations, List<Integer> branchDegrees,
@@ -158,16 +159,19 @@ public class RetroreFingerprints extends GhidraScript {
             instructions.add(instruction);
         }
         var normalized = MessageDigest.getInstance("SHA-256");
+        // The skeleton hash is the normalized hash with every scalar operand reduced to its width.
+        var skeleton = MessageDigest.getInstance("SHA-256");
+        var callOrder = new ArrayList<String>();
         var raw = MessageDigest.getInstance("SHA-256");
         var calls = new TreeSet<String>();
         var externals = new TreeSet<String>();
         var data = new TreeSet<String>();
         for (var instruction : instructions) {
             monitor.checkCancelled();
-            token(normalized, instruction.getMnemonicString());
+            token(normalized, skeleton, instruction.getMnemonicString());
             for (int index = 0; index < instruction.getNumOperands(); index++) {
-                token(normalized, "operand");
-                operand(normalized, instruction, index, ordinals);
+                token(normalized, skeleton, "operand");
+                operand(normalized, skeleton, instruction, index, ordinals);
             }
             if (instruction.getFlowType().isComputed()) {
                 var edges = new TreeSet<Integer>();
@@ -177,9 +181,9 @@ public class RetroreFingerprints extends GhidraScript {
                         edges.add(local);
                     }
                 }
-                edges.forEach(edge -> token(normalized, "edge:" + edge));
+                edges.forEach(edge -> token(normalized, skeleton, "edge:" + edge));
             }
-            token(normalized, "instruction_end");
+            token(normalized, skeleton, "instruction_end");
             raw.update(instruction.getBytes());
             for (var reference : instruction.getReferencesFrom()) {
                 var type = reference.getReferenceType();
@@ -192,6 +196,7 @@ public class RetroreFingerprints extends GhidraScript {
                         }
                     } else if (destination.isMemoryAddress()) {
                         calls.add(destination.toString(true));
+                        callOrder.add(destination.toString(true));
                     }
                 } else if (!type.isFlow() && reference.isMemoryReference()) {
                     data.addAll(dataCache.computeIfAbsent(destination, this::dataEvidence));
@@ -207,8 +212,9 @@ public class RetroreFingerprints extends GhidraScript {
             semantics(function, decompiler) : null;
         return new Shape(entry.toString(true), function.getName(), stableName, entry.toString(),
             block == null ? null : block.getName(), block == null ? null : entry.subtract(block.getStart()),
-            instructions.size(), HexFormat.of().formatHex(normalized.digest()), HexFormat.of().formatHex(raw.digest()),
-            calls, externals, data, offsets, sites, profile);
+            instructions.size(), HexFormat.of().formatHex(normalized.digest()),
+            HexFormat.of().formatHex(skeleton.digest()), HexFormat.of().formatHex(raw.digest()),
+            calls, callOrder, externals, data, offsets, sites, profile);
     }
 
     private SemanticProfile semantics(Function function, DecompInterface decompiler) throws Exception {
@@ -255,31 +261,33 @@ public class RetroreFingerprints extends GhidraScript {
             new Location(block.getName(), address.subtract(block.getStart()));
     }
 
-    private void operand(MessageDigest hash, Instruction instruction, int index, Map<Address, Integer> ordinals) {
+    private void operand(MessageDigest hash, MessageDigest skeleton, Instruction instruction, int index,
+            Map<Address, Integer> ordinals) {
         var reference = instruction.getPrimaryReference(index);
         if (reference != null && reference.getReferenceType().isFlow() && !instruction.getFlowType().isComputed()) {
-            token(hash, addressToken(reference.getToAddress(), ordinals));
+            token(hash, skeleton, addressToken(reference.getToAddress(), ordinals));
             return;
         }
         var parts = instruction.getDefaultOperandRepresentationList(index);
         if (parts == null) {
-            token(hash, Objects.toString(instruction.getDefaultOperandRepresentation(index)));
+            token(hash, skeleton, Objects.toString(instruction.getDefaultOperandRepresentation(index)));
             return;
         }
         for (var part : parts) {
             if (part instanceof Address address && address.isMemoryAddress()) {
-                token(hash, addressToken(address, ordinals));
+                token(hash, skeleton, addressToken(address, ordinals));
             } else if (part instanceof Scalar scalar) {
                 var target = reference == null || !reference.isMemoryReference() ? null : reference.getToAddress();
                 if (target != null && scalarAddress(scalar, target)) {
-                    token(hash, addressToken(target, ordinals));
+                    token(hash, skeleton, addressToken(target, ordinals));
                 } else {
                     token(hash, "scalar:" + scalar.bitLength() + ":" + Long.toUnsignedString(scalar.getUnsignedValue()));
+                    token(skeleton, "scalar:" + scalar.bitLength());
                 }
             } else if (part instanceof Register register) {
-                token(hash, "register:" + register.getName());
+                token(hash, skeleton, "register:" + register.getName());
             } else {
-                token(hash, Objects.toString(part));
+                token(hash, skeleton, Objects.toString(part));
             }
         }
     }
@@ -316,6 +324,11 @@ public class RetroreFingerprints extends GhidraScript {
             }
         }
         return result;
+    }
+
+    private static void token(MessageDigest first, MessageDigest second, String text) {
+        token(first, text);
+        token(second, text);
     }
 
     private static void token(MessageDigest digest, String text) {

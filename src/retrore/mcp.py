@@ -27,6 +27,7 @@ from .cli import (
 )
 from .containers import inspect_members
 from .errors import CONTRACT_VERSION
+from .compare import DEFAULT_LIMIT as COMPARE_LIMIT, MAX_LIMIT as COMPARE_MAX_LIMIT, compare_projects
 from .evidence import ADDRESS_SPACES, FILE_OFFSET_KINDS, MAX_BYTES, inspect_bytes, map_address
 from .ghidra import QUERY_TIMEOUT, GhidraError, cancellable, check_cancelled, check_timeout, query, query_batch
 from .queries import query_definitions
@@ -184,6 +185,63 @@ def _where_is_tool() -> dict:
             "additionalProperties": False,
         },
     }
+
+
+def _compare_tool() -> dict:
+    project = {"type": "string", "minLength": 1, "description": "Ghidra project (.gpr file or its path without suffix)"}
+    program = {"type": "string", "minLength": 1, "description": "program name in the project (default image.bin)"}
+    return {
+        "name": "compare",
+        "title": "retrore compare",
+        "description": "Pair the routines of two analyzed Ghidra programs, such as two releases or two games built "
+                       "from the same code, as `retrore compare --json` does. Pairs come from symbols, equal "
+                       "normalized bodies, bodies equal up to constants, call graph and data context, aligned "
+                       "callee lists of paired routines, and routine order between pairs in the same unit. Each "
+                       "match names its signal in matched_by and its status (same_body or changed_candidate); "
+                       "unpaired routines list their candidates. Pages share limit and offset.",
+        "inputSchema": {
+            "$schema": DIALECT,
+            "type": "object",
+            "properties": {
+                "before": project, "after": project, "before_program": program, "after_program": program,
+                "limit": {"type": "integer", "minimum": 1, "maximum": COMPARE_MAX_LIMIT,
+                          "description": f"rows per list (default {COMPARE_LIMIT})"},
+                "offset": {"type": "integer", "minimum": 0, "description": "skip this many rows per list"},
+                "storage": {"type": "boolean", "description": "include memory block matches"},
+                "instructions": {"type": "boolean", "description": "include instruction maps for same bodies"},
+                "semantics": {"type": "boolean",
+                              "description": "decompile routines to suggest cross-language candidates (slow)"},
+                "timeout": _timeout_schema(f"{int(QUERY_TIMEOUT)} seconds per project"),
+            },
+            "required": ["before", "after"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _call_compare(arguments: dict) -> dict:
+    unknown = arguments.keys() - _compare_tool()["inputSchema"]["properties"].keys()
+    if unknown:
+        raise InvalidArguments(f"unsupported options for compare: {', '.join(sorted(unknown))}")
+    paths = []
+    for side in ("before", "after"):
+        value = arguments.get(side)
+        if not isinstance(value, str) or not value:
+            raise InvalidArguments(f"{side} must be a nonempty path string")
+        paths.append(Path(value))
+    options = {name: _optional(arguments, name, bool) or False for name in ("storage", "instructions", "semantics")}
+    limit, offset = _optional(arguments, "limit", int), _optional(arguments, "offset", int)
+    names = {f"{side}_program": _optional(arguments, f"{side}_program", str) or "image.bin"
+             for side in ("before", "after")}
+    with contextlib.ExitStack() as stack:
+        # Take the project locks in a fixed order so two compares in opposite directions cannot deadlock.
+        # One lock per project, even when both sides name it differently.
+        keys = {str(path.resolve()).removesuffix(".gpr"): path for path in paths}
+        for key in sorted(keys):
+            stack.enter_context(_project_session(keys[key]))
+        return compare_projects(*paths, **names, **options,
+                                limit=COMPARE_LIMIT if limit is None else limit, offset=offset or 0,
+                                timeout=_timeout(arguments, QUERY_TIMEOUT))
 
 
 _EXPORT = {"type": "string", "minLength": 1, "description": "directory from retrore load"}
@@ -383,12 +441,12 @@ def _call_program(command: str, arguments: dict) -> dict:
 def tools() -> list[dict]:
     """Return every tool definition in a stable order."""
     definitions = query_definitions()
-    reserved = {"batch", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
+    reserved = {"batch", "compare", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
     if reserved:
         raise RuntimeError(f"query names collide with adapter tools: {', '.join(sorted(reserved))}")
     document = query_schema()
     return [*(_query_tool(command, definition, document) for command, definition in definitions.items()),
-            _batch_tool(document), _where_is_tool(), _relocations_tool(), _lookup_tool(),
+            _batch_tool(document), _compare_tool(), _where_is_tool(), _relocations_tool(), _lookup_tool(),
             *map(_evidence_tool, _EXPORT_EVIDENCE), *map(_program_tool, _PROGRAM_TOOLS)]
 
 
@@ -547,6 +605,8 @@ def call_tool(name: str, arguments: dict) -> dict:
         run = _call_where_is
     elif name == "relocations":
         run = _call_relocations
+    elif name == "compare":
+        run = _call_compare
     elif name == "lookup":
         run = _call_lookup
     elif name in _EXPORT_EVIDENCE:
