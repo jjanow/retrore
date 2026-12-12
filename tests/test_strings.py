@@ -124,6 +124,16 @@ def test_strings_reads_petscii_encodings_and_screen_codes_on_request(tmp_path):
     assert ("root:0030", "plain", "HELLO") in _rows(screen)
 
 
+def test_a_zero_terminated_run_is_not_read_as_pascal(tmp_path):
+    image = bytearray(b"\xc3" + b"\xff" * 0x3F)
+    text = b" 32 characters follow this space."
+    assert text[0] == len(text) - 1
+    image[0x10:0x10 + len(text) + 1] = text + b"\x00"
+    export = _export(tmp_path, "space.exe", _mz(bytes(image)))
+    report = call_tool("strings", {"export": str(export)})["structuredContent"]
+    assert _rows(report) == [("root:0010", "zero", text.decode())]
+
+
 def test_strings_reads_shift_jis(tmp_path):
     image = bytearray(b"\xc3" + b"\xff" * 0x3F)
     text = "ゲームを始める"
@@ -134,17 +144,18 @@ def test_strings_reads_shift_jis(tmp_path):
     assert report["strings"][0]["size"] == 15
 
 
-def test_ghidra_reports_references_to_any_byte_of_a_string(tmp_path, capsys):
+def test_ghidra_reports_references_and_immediates(tmp_path, capsys):
     if not os.environ.get("GHIDRA_HOME"):
         pytest.skip("set GHIDRA_HOME to run the Ghidra integration test")
-    image = bytearray(0x60)
-    # mov ax,seg; mov ds,ax; mov al,[0030] (the Pascal length byte); mov ax,[003a] (inside the C string);
-    # mov ah,4c; int 21; ret
-    code = bytes.fromhex("b8 00 00 8e d8 a0 30 00 a1 3a 00 b4 4c cd 21 c3")
+    image = bytearray(0x70)
+    # mov ax,seg; mov ds,ax; mov dx,offset hello; mov ah,9; int 21; mov al,[0030] (the Pascal length byte);
+    # mov ax,[003a] (inside the C string); mov ah,4c; int 21; ret
+    code = bytes.fromhex("b8 00 00 8e d8 ba 48 00 b4 09 cd 21 a0 30 00 a1 3a 00 b4 4c cd 21 c3")
     image[:len(code)] = code
     image[0x30:0x37] = b"\x06Pascal"
     image[0x38:0x43] = b"Si string!\x00"
-    image[0x48:0x54] = b"Lonely text\x00"
+    image[0x48:0x52] = b"Hello DOS$"
+    image[0x54:0x60] = b"Lonely text\x00"
     export = _export(tmp_path, "refs.exe", _mz(bytes(image), (1,)))
     project = tmp_path / "project"
     assert main(["ghidra", "import", str(export), str(project), "--json"]) == 0, capsys.readouterr().err
@@ -152,17 +163,23 @@ def test_ghidra_reports_references_to_any_byte_of_a_string(tmp_path, capsys):
     assert main(["strings", "--export", str(export), "--project", str(project), "--json"]) == 0, \
         capsys.readouterr().err
     report = json.loads(capsys.readouterr().out)
-    refs = {row["text"]: [(ref["from"], ref["to"], ref["type"]) for ref in row["references"]]
-            for row in report["strings"]}
-    assert refs == {
-        "Pascal": [("root:0005", "root:0030", "READ")],
-        "Si string!": [("root:0008", "root:003a", "READ")],
-        "Lonely text": [],
+    found = {row["text"]: ([(ref["from"], ref["to"], ref["type"]) for ref in row["references"]],
+                           [(site["from"], site["instruction"], site["segment"]) for site in row["immediates"]])
+             for row in report["strings"]}
+    assert found == {
+        "Pascal": ([("root:000c", "root:0030", "READ")], []),
+        "Si string!": ([("root:000f", "root:003a", "READ")], []),
+        "Hello DOS": ([], [("root:0005", "MOV DX,0x48", "CS")]),
+        "Lonely text": ([], []),
     }
-    assert report["referenced"] == 2 and report["strings"][0]["reference_count"] == 1
+    assert report["referenced"] == 3
     assert report["strings"][0]["references"][0]["function"] == "entry"
-    assert main(["strings", "--export", str(export), "--project", str(project), "--form", "pascal"]) == 0
-    assert capsys.readouterr().out.splitlines()[1] == 'root:0030  "Pascal"  pascal  1 refs (root:0005)'
+    assert report["strings"][2]["immediates"][0]["function"] == "entry"
+    assert main(["strings", "--export", str(export), "--project", str(project), "--form", "dollar"]) == 0
+    assert capsys.readouterr().out.splitlines()[1] == 'root:0048  "Hello DOS"  dollar  0 refs  1 immediates (root:0005)'
+    assert main(["immediates", "root:0048", "--project", str(project), "--json"]) == 0
+    row, = json.loads(capsys.readouterr().out)["addresses"]
+    assert (row["total"], row["instructions"][0]["address"]["unit_address"]) == (1, "root:0005")
 
 
 def test_strings_checks_the_project_before_starting_ghidra(tmp_path):

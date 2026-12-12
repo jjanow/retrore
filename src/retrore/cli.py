@@ -1109,6 +1109,11 @@ def _strings(args: argparse.Namespace) -> None:
                 f" ({', '.join(ref['from'] for ref in row['references'][:3])})" if row["references"] else "")
         elif "references_error" in row:
             detail += f"  refs: {row['references_error']['message']}"
+        if "immediates" in row and row["immediate_count"]:
+            detail += f"  {row['immediate_count']} immediates" + (
+                f" ({', '.join(site['from'] for site in row['immediates'][:3])})")
+        elif "immediates_error" in row:
+            detail += f"  immediates: {row['immediates_error']['message']}"
         print(f"{row['unit_address']}  {text}{detail}")
     if report["pagination"]["next_offset"] is not None:
         print(f"Continue with --offset {report['pagination']['next_offset']} (or use --json and --limit).")

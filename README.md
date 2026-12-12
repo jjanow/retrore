@@ -1062,12 +1062,13 @@ the text in advance. It reads four forms:
 - `pascal`: a length byte, then exactly that many text bytes. Back-to-back constants are split, also
   when a length byte is itself a printable character. Turbo Pascal stores constants just before the
   code that uses them, so a length byte that covers only the start of a run still counts.
-- `zero`: a run followed by a zero byte.
 - `dollar`: a run ending in `$`, the DOS `INT 21h` function 09h form (DOS and PC-98 only).
+- `zero`: a run followed by a zero byte. A run that also fits as one Pascal string starting at its
+  first byte stays `zero`.
 - `plain`: any other run.
 
 Each byte belongs to at most one string. Where readings overlap, the more specific form wins
-(`pascal`, then `zero`, `dollar`, and `plain`), then the longer string, then the earlier encoding.
+(`pascal`, then `dollar`, `zero`, and `plain`), then the longer string, then the earlier encoding.
 The address is the first stored byte, which is the length byte of a Pascal string. `size` counts
 the stored bytes including the length byte or terminator; `length` counts the characters of `text`,
 which excludes both.
@@ -1087,13 +1088,28 @@ Results are paged with `--limit` and `--offset`. `count` and `counts` (per encod
 all matching strings. Text output prints one line per string, ten by default. `--file-offsets` adds each
 string's input file coordinate.
 
-With `--project`, each listed string carries `references`: the incoming Ghidra references to any of
-its bytes (`from`, `to`, `type`, and the containing `function`), and `reference_count`. All strings on
-the page are looked up in one Ghidra session. With a project, a page holds 100 strings by default and
-at most 500. Ghidra records a reference when an instruction reads memory, as in `mov al, [msg]` once
-DS is known. A bare immediate such as `mov dx, offset msg` usually has no reference; find those
-with `where-is --pointer ADDR --pointer-kind near`. MCP clients use the `strings` tool with the same
-options (`encodings` and `forms` as arrays).
+With `--project`, each listed string carries two lists, looked up for the whole page in one Ghidra
+session:
+
+- `references` (and `reference_count`): the incoming Ghidra references to any of its bytes, with
+  `from`, `to`, `type`, and the containing `function`. Ghidra records one when an instruction reads
+  memory, as in `mov al, [msg]` once DS is known.
+- `immediates` (and `immediate_count`): instructions whose immediate operand holds the address of the
+  string's first stored byte, with `from`, `instruction`, `segment`, and `function`. These cover
+  `mov dx, offset msg` and Turbo Pascal's `mov di, offset s; push cs; push di`, which Ghidra leaves
+  without a reference. They are candidates: on DOS the value is read as an offset from the
+  instruction's code segment (`CS`) or from DS where Ghidra tracked it (`DS`), so a small constant can
+  match a string near the start of a segment.
+
+`referenced` counts the strings on the page with either. With a project, a page holds 100 strings by
+default and at most 500. MCP clients use the `strings` tool with the same options (`encodings` and
+`forms` as arrays).
+
+`immediates ADDR... --project PROJECT` runs the same operand search for up to 256 addresses. It skips
+byte immediates, operands that already carry a reference, returns, calls, jumps, and stack pointer
+adjustments. Give DOS code segments with repeated `--segment HEX`; an instruction's CS is the nearest
+one at or below it, else the start of its unit. `strings` passes the export's unit, linked, and
+relocated segments.
 
 ### Inspect bytes and source locations
 
@@ -1580,6 +1596,7 @@ lists. A `next_offset` other than `null` means more records remain.
 | `gaps` | Optional `unit` | Undefined ranges in executable units, as for plain `gaps` |
 | `coverage` | Optional `unit` | Per-unit counts of functions, instruction bytes, data bytes, and undefined bytes |
 | `record-writes` | Field `address` with optional `stride`, `count`, code range, and `status` | Stores that overlap or may alias a field byte |
+| `immediates` | `addresses`, up to 256, with optional DOS `segments` | Per address, instructions whose immediate operand can hold it |
 
 `functions` reports each function's name, entry, inclusive body ranges, size, prototype, and
 calling convention. Each row starts with `query`, the address or name it answers. A row for an

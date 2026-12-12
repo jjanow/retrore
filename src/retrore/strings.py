@@ -12,7 +12,7 @@ from pathlib import Path
 from .image import PC98_FORMAT
 from .search import ENCODINGS, PLATFORM_ENCODINGS, SearchError, _load, _with_files, segmented
 
-FORMS = ("pascal", "zero", "dollar", "plain")  # Most specific first: overlaps keep the earlier form.
+FORMS = ("pascal", "dollar", "zero", "plain")  # Most specific first: overlaps keep the earlier form.
 DEFAULT_MIN_LENGTH = 4
 DEFAULT_REFERENCE_LIMIT = 100  # Strings per page when references are requested.
 MAX_REFERENCE_STRINGS = 500
@@ -163,7 +163,8 @@ def _candidates(image: bytes, start: int, end: int, decoder: _Decoder, dollar: b
     """Return (start, size, body_offset, body_size, form, text) for each string of one encoding in a unit.
 
     A run is Pascal when length bytes split it exactly, the first one just before the run or as its first
-    byte. Otherwise a zero after the run makes it zero-terminated. Failing that, length bytes that split a
+    byte (a single string starting inside the run only when no zero follows), and at least one piece reads as
+    text. Otherwise a final `$` on DOS makes it dollar-terminated, and a zero after the run zero-terminated. Failing that, length bytes that split a
     prefix of the run (Turbo Pascal stores constants right before the code that uses them) give Pascal
     strings and the rest of the run is read on its own. A prefix split that starts inside the run (a length
     byte that is itself a text character) counts only when the rest of the run does not read as text.
@@ -178,15 +179,15 @@ def _candidates(image: bytes, start: int, end: int, decoder: _Decoder, dollar: b
         return bool(texts)
 
     for run_start, run_end in decoder.runs(image, start, end):
+        terminated = not decoder.zero_is_text and run_end < end and image[run_end] == 0
         before = _pascal_chain(image, run_start - 1, run_end) if run_start > start else ([], run_start)
-        if before[0] and before[1] == run_end:
-            pascal(before[0])
+        if before[0] and before[1] == run_end and pascal(before[0]):
             continue
         inside = _pascal_chain(image, run_start, run_end) if run_end - run_start > 1 else ([], run_start)
-        if inside[0] and inside[1] == run_end:
-            pascal(inside[0])
+        # A zero-terminated run whose first character happens to equal the length of the rest stays zero.
+        if (inside[0] and inside[1] == run_end and not (terminated and len(inside[0]) == 1)
+                and pascal(inside[0])):
             continue
-        terminated = not decoder.zero_is_text and run_end < end and image[run_end] == 0
         if not terminated and before[0] and pascal(before[0]):
             run_start = before[1]
         elif not terminated and inside[0] and not _meaningful(
@@ -196,11 +197,11 @@ def _candidates(image: bytes, start: int, end: int, decoder: _Decoder, dollar: b
         text = decoder.decode(image[run_start:run_end])
         if text is None:
             continue
-        if terminated:
+        if dollar and text.endswith("$") and _meaningful(text[:-1], decoder.multibyte):
+            found.append((run_start, run_end - run_start, 0, run_end - run_start - 1, "dollar", text[:-1]))
+        elif terminated:
             if _meaningful(text, decoder.multibyte):
                 found.append((run_start, run_end - run_start + 1, 0, run_end - run_start, "zero", text))
-        elif dollar and text.endswith("$") and _meaningful(text[:-1], decoder.multibyte):
-            found.append((run_start, run_end - run_start, 0, run_end - run_start - 1, "dollar", text[:-1]))
         elif _meaningful(text, decoder.multibyte):
             found.append((run_start, run_end - run_start, 0, run_end - run_start, "plain", text))
     return found
@@ -226,7 +227,7 @@ def find_strings(
     """List strings in the file-backed bytes of each unit, in image order, one page at a time.
 
     Forms: `pascal` (a length byte, then exactly that many text bytes; back-to-back strings in one run are
-    split), `zero` (followed by a zero byte), `dollar` (ending in `$`, DOS and PC-98 only), and `plain` (any
+    split), `dollar` (ending in `$`, DOS and PC-98 only), `zero` (followed by a zero byte), and `plain` (any
     other run). The address is the first stored byte (a Pascal string's length byte); `size` counts the stored
     bytes including the length byte or terminator, `length` the characters of `text`, which excludes both.
     """

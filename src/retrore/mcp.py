@@ -536,10 +536,11 @@ def _strings_tool() -> dict:
         "name": "strings",
         "title": "retrore strings",
         "description": "List the text strings in the file-backed units of an export from `retrore load`, as "
-                       "`retrore strings --json` does: Pascal (length byte first), zero-terminated, DOS "
-                       "`$`-terminated, and plain runs in the platform's encodings (screen codes on request). Each "
-                       "byte belongs to one string, preferring Pascal, then zero, dollar, and plain. With project, "
-                       "each listed string carries the incoming Ghidra references to any of its bytes "
+                       "`retrore strings --json` does: Pascal (length byte first), DOS `$`-terminated, "
+                       "zero-terminated, and plain runs in the platform's encodings (screen codes on request). Each "
+                       "byte belongs to one string, preferring Pascal, then dollar, zero, and plain. With project, "
+                       "each listed string carries the incoming Ghidra references to any of its bytes and the "
+                       "instructions whose immediate operand holds its address "
                        f"(default page 100 strings, at most {MAX_REFERENCE_STRINGS}).",
         "inputSchema": {
             "$schema": DIALECT,
