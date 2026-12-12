@@ -146,7 +146,7 @@ array of requests), `error`, and `error_report` (the `--json` error object). The
 
 `retrore mcp` serves the same queries to [MCP](https://modelcontextprotocol.io) clients over stdio.
 It offers one tool per query command, `batch`, `annotate`, `compare`, `where_is`, `case_chain`, `call`, `decode`,
-`relocations`, `lookup`, `bytes`, `address_map`, `info`, `load`, and `members`. Query tools take the request parameters as arguments, plus `project`,
+`relocations`, `lookup`, `strings`, `bytes`, `address_map`, `info`, `load`, and `members`. Query tools take the request parameters as arguments, plus `project`,
 an optional exact Ghidra `program` name, and an optional `timeout` in seconds. `batch` takes `requests`,
 the same array `retrore batch` reads. `where_is` takes `export` and one of `bytes`, `string`, `constant`,
 or `pointer`.

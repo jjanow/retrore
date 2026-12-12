@@ -172,7 +172,7 @@ def test_ghidra_reports_references_and_immediates(tmp_path, capsys):
         "Hello DOS": ([], [("root:0005", "MOV DX,0x48", "CS")]),
         "Lonely text": ([], []),
     }
-    assert report["referenced"] == 3
+    assert (report["referenced"], report["with_immediates"]) == (2, 1)
     assert report["strings"][0]["references"][0]["function"] == "entry"
     assert report["strings"][2]["immediates"][0]["function"] == "entry"
     assert main(["strings", "--export", str(export), "--project", str(project), "--form", "dollar"]) == 0
@@ -180,6 +180,22 @@ def test_ghidra_reports_references_and_immediates(tmp_path, capsys):
     assert main(["immediates", "root:0048", "--project", str(project), "--json"]) == 0
     row, = json.loads(capsys.readouterr().out)["addresses"]
     assert (row["total"], row["instructions"][0]["address"]["unit_address"]) == (1, "root:0005")
+
+
+def test_ghidra_reports_references_on_a_flat_6502_program(tmp_path, capsys):
+    if not os.environ.get("GHIDRA_HOME"):
+        pytest.skip("set GHIDRA_HOME to run the Ghidra integration test")
+    payload = bytearray(0x30)
+    payload[:6] = bytes.fromhex("ad 10 c0 a9 10 60")  # lda $c010; lda #$10; rts
+    payload[0x10:0x1a] = b"HELLO C64\x00"
+    export = _export(tmp_path, "demo.prg", _prg(0xC000, bytes(payload)), "--c64", "--entry", "c000")
+    project = tmp_path / "project"
+    assert main(["ghidra", "import", str(export), str(project), "--json"]) == 0, capsys.readouterr().err
+    capsys.readouterr()
+    report = call_tool("strings", {"export": str(export), "project": str(project)})["structuredContent"]
+    row, = report["strings"]
+    assert [(ref["from"], ref["to"], ref["type"]) for ref in row["references"]] == [("root:0000", "root:0010", "READ")]
+    assert row["immediates"] == [] and (report["referenced"], report["with_immediates"]) == (1, 0)
 
 
 def test_strings_checks_the_project_before_starting_ghidra(tmp_path):

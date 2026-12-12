@@ -311,7 +311,7 @@ def string_references(report: dict, export: Path, project: Path, *, program: str
     rows = report["strings"]
     report["project"] = str(project)
     if not rows:
-        report["referenced"] = 0
+        report["referenced"] = report["with_immediates"] = 0
         return report
     requests = []
     for row in rows:
@@ -355,7 +355,8 @@ def string_references(report: dict, export: Path, project: Path, *, program: str
                 for site in found["instructions"]
             ]
             row["immediate_count"] = found["total"]
-    report["referenced"] = sum(1 for row in rows if row.get("reference_count") or row.get("immediate_count"))
+    report["referenced"] = sum(1 for row in rows if row.get("reference_count"))
+    report["with_immediates"] = sum(1 for row in rows if row.get("immediate_count"))
     return report
 
 

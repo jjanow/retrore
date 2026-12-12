@@ -848,7 +848,7 @@ def _batch(args: argparse.Namespace) -> int:
 
 
 _REGISTRY_COMMANDS = ("functions", "symbols", "inventory", "callgraph", "context", "coverage", "layout", "indirect",
-                      "record-writes", "disasm", "project-summary", "immediates")
+                      "record-writes", "immediates", "disasm", "project-summary")
 
 
 def _add_query_parser(commands: argparse._SubParsersAction, command: str) -> argparse.ArgumentParser:
@@ -1096,7 +1096,7 @@ def _strings(args: argparse.Namespace) -> None:
                             forms=args.form, limit=limit, offset=args.offset or 0, file_offsets=args.file_offsets,
                             project=args.project, program=args.program, timeout=args.timeout)
     if args.json:
-        print(json.dumps(report, ensure_ascii=False))
+        print(json.dumps(report))
         return
     print(f"{report['count']} strings in {', '.join(report['encodings'])}")
     for row in report["strings"]:

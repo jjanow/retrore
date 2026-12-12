@@ -247,23 +247,6 @@ QUERIES = {
         "fields_scope": "record",
         "echo": ["address"],
     },
-    "disasm": {
-        "description": "read analyzed instructions, data, and gaps within one Ghidra memory block",
-        "parameters": {
-            "address": {**_address(), "required": True},
-            "limit": _integer(1, 512, "maximum bytes to inspect", 64),
-        },
-        "fields": ["start", "size", "rows", "next_address"],
-        "fields_scope": "result",
-        "echo": ["address"],
-    },
-    "project-summary": {
-        "description": "summarize a Ghidra program and page through its memory blocks",
-        "parameters": _paging(1000, 100, "memory blocks"),
-        "fields": ["program", "language", "compiler", "function_count", "units"],
-        "fields_scope": "result",
-        "echo": [],
-    },
     "immediates": {
         "description": "find instructions whose immediate operand holds an address, such as a string's offset",
         "parameters": {
@@ -280,6 +263,23 @@ QUERIES = {
         "any_of": [["addresses"]],
         "fields": ["address", "instructions", "total"],
         "fields_scope": "record",
+        "echo": [],
+    },
+    "disasm": {
+        "description": "read analyzed instructions, data, and gaps within one Ghidra memory block",
+        "parameters": {
+            "address": {**_address(), "required": True},
+            "limit": _integer(1, 512, "maximum bytes to inspect", 64),
+        },
+        "fields": ["start", "size", "rows", "next_address"],
+        "fields_scope": "result",
+        "echo": ["address"],
+    },
+    "project-summary": {
+        "description": "summarize a Ghidra program and page through its memory blocks",
+        "parameters": _paging(1000, 100, "memory blocks"),
+        "fields": ["program", "language", "compiler", "function_count", "units"],
+        "fields_scope": "result",
         "echo": [],
     },
 }

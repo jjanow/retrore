@@ -857,9 +857,9 @@ public class RetroreQuery extends GhidraScript {
             case "layout" -> layout(request, options);
             case "indirect" -> indirect(request, options);
             case "record-writes" -> recordWrites(request, options);
+            case "immediates" -> immediates(request, options);
             case "disasm" -> disassembly(request, options);
             case "project-summary" -> projectSummary(options);
-            case "immediates" -> immediates(request, options);
             default -> addressQuery(command, request, options);
         };
     }
