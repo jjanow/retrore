@@ -40,6 +40,7 @@ from .search import (
     ENCODINGS, POINTER_KINDS, WIDTHS, find_bytes, find_pointers, find_relocations, find_text, lookup_symbols,
     search_pattern,
 )
+from .strings import DEFAULT_MIN_LENGTH, FORMS as STRING_FORMS, MAX_REFERENCE_STRINGS, strings_report
 
 MODERN_VERSIONS = ("2026-07-28",)
 LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -530,6 +531,60 @@ def _lookup_tool() -> dict:
     }
 
 
+def _strings_tool() -> dict:
+    return {
+        "name": "strings",
+        "title": "retrore strings",
+        "description": "List the text strings in the file-backed units of an export from `retrore load`, as "
+                       "`retrore strings --json` does: Pascal (length byte first), zero-terminated, DOS "
+                       "`$`-terminated, and plain runs in the platform's encodings (screen codes on request). Each "
+                       "byte belongs to one string, preferring Pascal, then zero, dollar, and plain. With project, "
+                       "each listed string carries the incoming Ghidra references to any of its bytes "
+                       f"(default page 100 strings, at most {MAX_REFERENCE_STRINGS}).",
+        "inputSchema": {
+            "$schema": DIALECT,
+            "type": "object",
+            "properties": {
+                "export": _EXPORT,
+                "unit": {"type": "string", "minLength": 1, "description": "only strings in this unit"},
+                "encodings": {"type": "array", "minItems": 1, "items": {"enum": list(ENCODINGS)},
+                              "description": "text encodings (default: the platform's, without screen codes)"},
+                "min_length": {"type": "integer", "minimum": 1, "maximum": 255, "default": DEFAULT_MIN_LENGTH,
+                               "description": "minimum characters, not counting tab, CR, and LF"},
+                "forms": {"type": "array", "minItems": 1, "items": {"enum": list(STRING_FORMS)},
+                          "description": "only strings stored these ways (default: all)"},
+                "limit": {"type": "integer", "minimum": 1, "description": "maximum strings"},
+                "offset": {"type": "integer", "minimum": 0, "description": "skip this many after filtering"},
+                "file_offsets": {"type": "boolean", "description": "add each string's input file coordinate"},
+                "project": {**_PROJECT, "description": "Ghidra project: add references to each listed string"},
+                "program": _PROJECT_PROGRAM,
+                "timeout": _timeout_schema("the larger of 600 seconds and 60 seconds per string"),
+            },
+            "required": ["export"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _call_strings(arguments: dict) -> dict:
+    export = _export_arguments("strings", arguments, {
+        "unit", "encodings", "min_length", "forms", "limit", "offset", "file_offsets", "project", "program",
+        "timeout"})
+    options = dict(
+        unit=_optional(arguments, "unit", str), encodings=arguments.get("encodings"),
+        min_length=arguments.get("min_length", DEFAULT_MIN_LENGTH), forms=arguments.get("forms"),
+        limit=_optional(arguments, "limit", int), offset=_optional(arguments, "offset", int) or 0,
+        file_offsets=bool(_optional(arguments, "file_offsets", bool)))
+    if "project" not in arguments:
+        if "program" in arguments or "timeout" in arguments:
+            raise InvalidArguments("program and timeout require project")
+        return strings_report(export, **options)
+    project = _project(arguments)
+    with _project_session(project):
+        return strings_report(export, **options, project=project, program=_optional(arguments, "program", str),
+                              timeout=_timeout(arguments, None))
+
+
 _EXPORT_EVIDENCE = {
     "bytes": ("Read initialized bytes before and after loader edits", {
         "size": {"type": "integer", "minimum": 1, "maximum": MAX_BYTES, "default": 32},
@@ -674,12 +729,12 @@ def _call_program(command: str, arguments: dict) -> dict:
 def tools() -> list[dict]:
     """Return every tool definition in a stable order."""
     definitions = query_definitions()
-    reserved = {"batch", "annotate", "compare", "case_chain", "call", "decode", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
+    reserved = {"batch", "annotate", "compare", "case_chain", "call", "decode", "where_is", "relocations", "lookup", "strings", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
     if reserved:
         raise RuntimeError(f"query names collide with adapter tools: {', '.join(sorted(reserved))}")
     document = query_schema()
     return [*(_query_tool(command, definition, document) for command, definition in definitions.items()),
-            _batch_tool(document), _annotate_tool(), _compare_tool(), _where_is_tool(), _case_chain_tool(), _call_tool(), _decode_tool(), _relocations_tool(), _lookup_tool(),
+            _batch_tool(document), _annotate_tool(), _compare_tool(), _where_is_tool(), _case_chain_tool(), _call_tool(), _decode_tool(), _relocations_tool(), _lookup_tool(), _strings_tool(),
             *map(_evidence_tool, _EXPORT_EVIDENCE), *map(_program_tool, _PROGRAM_TOOLS)]
 
 
@@ -850,6 +905,8 @@ def call_tool(name: str, arguments: dict) -> dict:
         run = _call_decode
     elif name == "lookup":
         run = _call_lookup
+    elif name == "strings":
+        run = _call_strings
     elif name in _EXPORT_EVIDENCE:
         def run(arguments: dict) -> dict:
             return _call_evidence(name, arguments)

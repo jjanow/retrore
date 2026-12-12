@@ -27,6 +27,7 @@ DOLLAR_FORMATS = ("MZ", PC98_FORMAT)
 _CODECS = {"ascii": "ascii", "latin-1": "latin-1", "cp437": "cp437", "shift-jis": "cp932",
            "mac-roman": "mac_roman", "atascii": "ascii"}
 _CONTROL_WHITESPACE = "\t\r\n"
+_SHORTEST = 3  # Characters in the shortest string the scanner recognizes; --min-length filters afterwards.
 _SJIS_TOKEN = rb"[\x81-\x9f\xe0-\xfc][\x40-\x7e\x80-\xfc]|[\x09\x0a\x0d\x20-\x7e\xa1-\xdf]"
 
 
@@ -65,7 +66,7 @@ def _byte_table(encoding: str) -> dict[int, str]:
 class _Decoder:
     """Find runs of text bytes and decode them in one encoding."""
 
-    def __init__(self, encoding: str, min_length: int):
+    def __init__(self, encoding: str):
         self.encoding = encoding
         self.multibyte = encoding == "shift-jis"
         if self.multibyte:
@@ -76,7 +77,7 @@ class _Decoder:
             self.table = _byte_table(encoding)
             self.zero_is_text = 0 in self.table
             allowed = b"".join(re.escape(bytes([value])) for value in sorted(self.table))
-            self.run = re.compile(b"[" + allowed + b"]{" + str(min_length).encode() + b",}")
+            self.run = re.compile(b"[" + allowed + b"]{" + str(_SHORTEST).encode() + b",}")
 
     def runs(self, image: bytes, start: int, end: int):
         """Yield (start, end) of maximal text runs in image[start:end]."""
@@ -125,16 +126,20 @@ def _is_kana(char: str) -> bool:
     return 0x3041 <= ord(char) <= 0x30FF or 0xFF66 <= ord(char) <= 0xFF9D
 
 
-def _meaningful(text: str, min_length: int, multibyte: bool) -> bool:
-    """Reject runs that are more likely code or tables than text.
+def _visible(text: str) -> int:
+    return sum(char not in _CONTROL_WHITESPACE for char in text)
 
-    A string needs min_length characters besides tab, CR, and LF, two different ones, and three ASCII letters
+
+def _meaningful(text: str, multibyte: bool) -> bool:
+    """Reject runs that are more likely code or tables than text. Minimum lengths apply after this.
+
+    A string needs three characters besides tab, CR, and LF, two different ones, and three ASCII letters
     in a row. Single-byte encodings allow at most one non-ASCII character in four, since x86 opcodes such as
     8A and 8B decode as accented letters. A Shift-JIS string may instead hold two kana (kanji alone are
     common in decoded code bytes).
     """
     visible = [char for char in text if char not in _CONTROL_WHITESPACE]
-    if len(visible) < min_length or len(set(visible) - {" "}) < 2:
+    if len(visible) < _SHORTEST or len(set(visible) - {" "}) < 2:
         return False
     if multibyte:
         return bool(_ASCII_WORD.search(text)) or sum(map(_is_kana, visible)) >= 2
@@ -153,8 +158,7 @@ def _pascal_chain(image: bytes, first: int, end: int) -> tuple[list[tuple[int, i
     return chain, position
 
 
-def _candidates(image: bytes, start: int, end: int, decoder: _Decoder, min_length: int,
-                dollar: bool) -> list[tuple]:
+def _candidates(image: bytes, start: int, end: int, decoder: _Decoder, dollar: bool) -> list[tuple]:
     """Return (start, size, body_offset, body_size, form, text) for each string of one encoding in a unit.
 
     A run is Pascal when length bytes split it exactly, the first one just before the run or as its first
@@ -168,7 +172,7 @@ def _candidates(image: bytes, start: int, end: int, decoder: _Decoder, min_lengt
     def pascal(chain: list[tuple[int, int]]) -> bool:
         texts = [(position, length, decoder.decode(image[position + 1:position + 1 + length]))
                  for position, length in chain]
-        texts = [row for row in texts if row[2] is not None and _meaningful(row[2], min_length, decoder.multibyte)]
+        texts = [row for row in texts if row[2] is not None and _meaningful(row[2], decoder.multibyte)]
         found.extend((position, 1 + length, 1, length, "pascal", text) for position, length, text in texts)
         return bool(texts)
 
@@ -185,18 +189,18 @@ def _candidates(image: bytes, start: int, end: int, decoder: _Decoder, min_lengt
         if not terminated and before[0] and pascal(before[0]):
             run_start = before[1]
         elif not terminated and inside[0] and not _meaningful(
-                decoder.decode(image[inside[1]:run_end]) or "", min_length, decoder.multibyte) and pascal(inside[0]):
+                decoder.decode(image[inside[1]:run_end]) or "", decoder.multibyte) and pascal(inside[0]):
             # A printable length byte starts the run; the rest must not read as text of its own.
             run_start = inside[1]
         text = decoder.decode(image[run_start:run_end])
         if text is None:
             continue
         if terminated:
-            if _meaningful(text, min_length, decoder.multibyte):
+            if _meaningful(text, decoder.multibyte):
                 found.append((run_start, run_end - run_start + 1, 0, run_end - run_start, "zero", text))
-        elif dollar and text.endswith("$") and _meaningful(text[:-1], min_length, decoder.multibyte):
+        elif dollar and text.endswith("$") and _meaningful(text[:-1], decoder.multibyte):
             found.append((run_start, run_end - run_start, 0, run_end - run_start - 1, "dollar", text[:-1]))
-        elif _meaningful(text, min_length, decoder.multibyte):
+        elif _meaningful(text, decoder.multibyte):
             found.append((run_start, run_end - run_start, 0, run_end - run_start, "plain", text))
     return found
 
@@ -237,13 +241,13 @@ def find_strings(
         selected = [item for item in units if item.name.casefold() == unit.casefold()]
         if not selected:
             raise SearchError(f"unknown unit {unit!r}")
-    decoders = [_Decoder(name, min_length) for name in encodings]
+    decoders = [_Decoder(name) for name in encodings]
     dollar = image_format in DOLLAR_FORMATS
     candidates = []
     for item in selected:
         start, end = item.image_offset, item.image_offset + item.file_size
         for rank, decoder in enumerate(decoders):
-            for found in _candidates(image, start, end, decoder, min_length, dollar):
+            for found in _candidates(image, start, end, decoder, dollar):
                 candidates.append((*found, rank))
     # Keep each byte in one string: the most specific form, then the longest, then the first platform encoding.
     candidates.sort(key=lambda row: (FORMS.index(row[4]), -row[3], row[6], row[0]))
@@ -255,7 +259,7 @@ def find_strings(
         if taken.find(1, span_start, span_end) != -1:
             continue
         taken[span_start:span_end] = b"\x01" * (span_end - span_start)
-        if row[4] in forms:
+        if row[4] in forms and _visible(row[5]) >= min_length:
             kept.append(row)
     kept.sort(key=lambda row: row[0])
     unit_starts = [item.image_offset for item in units]
