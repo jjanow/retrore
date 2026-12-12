@@ -1,15 +1,31 @@
 name: Release CI
 
+# Tiers (REL-1): the full suite with Ghidra runs once, on Linux, in parallel. Windows runs the suite without
+# Ghidra, a smoke test of the installed wheel, and the worker and MCP tests with Ghidra. With `publish`, a
+# final job tags the tested commit and publishes the tested wheel with docs/release-notes/X.Y.Z.md.
+
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Tag the commit and publish the release when every test job passes
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  GHIDRA_ARCHIVE: ghidra_12.2_PUBLIC_20261016.zip
+  GHIDRA_URL: https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build
+  GHIDRA_SHA256: 2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -17,6 +33,23 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check the release can be published
+        if: inputs.publish
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          test -s "docs/release-notes/$VERSION.md" || { echo "::error::docs/release-notes/$VERSION.md is missing"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "::error::tag v$VERSION already exists"
+            exit 1
+          fi
 
       - name: Build the release wheel
         run: python -m pip wheel --no-deps --wheel-dir dist .
@@ -28,10 +61,10 @@ jobs:
           path: dist/retrore-*.whl
           if-no-files-found: error
 
-  wheel:
+  linux:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,28 +85,28 @@ jobs:
       - name: Install the wheel
         run: |
           python -m venv "$RUNNER_TEMP/retrore-test"
-          "$RUNNER_TEMP/retrore-test/bin/python" -m pip install dist/retrore-*.whl pytest
+          "$RUNNER_TEMP/retrore-test/bin/python" -m pip install dist/retrore-*.whl pytest pytest-xdist
 
       - name: Install Ghidra 12.2
         run: |
           cd "$RUNNER_TEMP"
-          archive=ghidra_12.2_PUBLIC_20261016.zip
-          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
-            "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/$archive"
-          printf '%s  %s\n' '2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67' "$archive" | sha256sum --check
-          unzip -q "$archive"
+          curl --fail --silent --show-error --location --retry 3 --output "$GHIDRA_ARCHIVE" "$GHIDRA_URL/$GHIDRA_ARCHIVE"
+          printf '%s  %s\n' "$GHIDRA_SHA256" "$GHIDRA_ARCHIVE" | sha256sum --check
+          unzip -q "$GHIDRA_ARCHIVE"
           test -x "$RUNNER_TEMP/ghidra_12.2_PUBLIC/support/analyzeHeadless"
           echo "GHIDRA_HOME=$RUNNER_TEMP/ghidra_12.2_PUBLIC" >> "$GITHUB_ENV"
 
-      - name: Test the installed wheel
-        run: |
-          "$RUNNER_TEMP/retrore-test/bin/retrore" --help
-          "$RUNNER_TEMP/retrore-test/bin/python" -I -m pytest -q tests
+      - name: Smoke-test the installed wheel
+        run: python -I tools/smoke_test.py "$RUNNER_TEMP/retrore-test/bin/retrore"
+
+      # The only complete Ghidra integration run of a release: development runs the changed areas only.
+      - name: Test the installed wheel with Ghidra
+        run: '"$RUNNER_TEMP/retrore-test/bin/python" -I -m pytest -q -n auto tests'
 
   windows:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -97,25 +130,25 @@ jobs:
       - name: Install the wheel
         run: |
           python -m venv "$RUNNER_TEMP/retrore-test"
-          "$RUNNER_TEMP/retrore-test/Scripts/python" -m pip install dist/retrore-*.whl pytest
+          "$RUNNER_TEMP/retrore-test/Scripts/python" -m pip install dist/retrore-*.whl pytest pytest-xdist
 
       - name: Test the installed wheel without Ghidra
-        run: |
-          "$RUNNER_TEMP/retrore-test/Scripts/retrore" --help
-          "$RUNNER_TEMP/retrore-test/Scripts/python" -I -m pytest -q tests
+        run: '"$RUNNER_TEMP/retrore-test/Scripts/python" -I -m pytest -q -n auto tests'
 
       - name: Install Ghidra 12.2
         id: ghidra
         if: success() || failure()
         run: |
           cd "$RUNNER_TEMP"
-          archive=ghidra_12.2_PUBLIC_20261016.zip
-          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
-            "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/$archive"
-          printf '%s  %s\n' '2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67' "$archive" | sha256sum --check
-          7z x -bd -y "$archive" > /dev/null
+          curl --fail --silent --show-error --location --retry 3 --output "$GHIDRA_ARCHIVE" "$GHIDRA_URL/$GHIDRA_ARCHIVE"
+          printf '%s  %s\n' "$GHIDRA_SHA256" "$GHIDRA_ARCHIVE" | sha256sum --check
+          7z x -bd -y "$GHIDRA_ARCHIVE" > /dev/null
           test -f "$RUNNER_TEMP/ghidra_12.2_PUBLIC/support/analyzeHeadless.bat"
           echo "GHIDRA_HOME=$(cygpath -w "$RUNNER_TEMP/ghidra_12.2_PUBLIC")" >> "$GITHUB_ENV"
+
+      - name: Smoke-test the installed wheel
+        if: (success() || failure()) && steps.ghidra.outcome == 'success'
+        run: python -I tools/smoke_test.py "$RUNNER_TEMP/retrore-test/Scripts/retrore.exe"
 
       # Every worker test must run here: a skipped one would leave Windows hosting unverified.
       - name: Test workers and the MCP server with Ghidra
@@ -130,8 +163,34 @@ jobs:
           fi
           exit "$status"
 
-      - name: Test the synthetic programs with Ghidra
-        if: (success() || failure()) && steps.ghidra.outcome == 'success'
+  publish:
+    needs: [build, linux, windows]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: retrore-wheel
+          path: dist
+
+      - name: Tag the tested commit and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          "$RUNNER_TEMP/retrore-test/Scripts/python" -I -m pytest -q -rs tests \
-            --ignore=tests/test_worker.py --ignore=tests/test_adapter.py
+          previous=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          {
+            cat "docs/release-notes/$VERSION.md"
+            printf '\nTested by [release CI](%s).\n\n' "$RUN_URL"
+            printf '**Full Changelog**: %s/%s/compare/%s...v%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$VERSION"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" dist/retrore-*.whl --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "retrore $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

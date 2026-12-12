@@ -10,21 +10,23 @@ The 1.2.0 release took about 75 minutes (2026-12-12): a 25-minute local full sui
 CI ran the same suite again on Linux and twice on Windows, one test at a time. Target: 20 to 30 minutes, with
 no step waiting on the agent.
 
-1. Release steps: no local full Ghidra suite before a release. Locally run the default suite and the Ghidra
-   tests for changed areas (as during development); CI owns the full run on the tested wheel.
-2. Parallel tests with `pytest-xdist` (6 to 8 workers here, 4 on GitHub runners). Trial 2026-12-12: the full
-   suite with Ghidra, `-n 8`, passed first time (610 passed, 95 skipped) in 9 min 23 s against 24 min 56 s
-   serial. Left: add `pytest-xdist` to the CI install and `-n auto` to the workflow; a second run with a
-   different worker split before relying on it; mark any test that turns out to share state as serial.
-3. Share Ghidra imports per test file (module-scoped fixtures) in the import-heavy files: `test_targets`,
-   `test_x68k`, `test_amiga`, `test_evidence`, `test_trace`. Three files already do this.
-4. Release tiers in CI: the full suite once, on Linux, in parallel; on Windows, only a wheel smoke test (install,
-   `--help`, MCP tool list, one Ghidra import and query) plus the Windows-specific worker, MCP, and path tests.
-   The full suite is still needed once per release: development runs only the Ghidra tests for changed
-   areas, so release CI is the only complete Ghidra integration run.
-5. Publish from CI: release notes committed as `docs/release-notes/X.Y.Z.md`; on success the workflow tags
-   the commit, creates the release, attaches the tested wheel, and sets the notes. Releases still start only
-   by manual dispatch.
+Status 2026-12-12: steps 1, 2, 4 and 5 are in place (see docs/releasing.md); step 3 was dropped; the check
+waits for the 1.3.0 release.
+
+1. Done. Release steps: no local full Ghidra suite before a release; CI owns the full run on the tested wheel.
+2. Done. Parallel tests with `pytest-xdist`: two local splits passed (`-n 8` 9 min 23 s, `-n 6` 8 min 48 s,
+   both 610 passed, 95 skipped; serial 24 min 56 s). Release CI runs `-n auto`. No test needed a serial mark.
+3. Dropped. Sharing Ghidra imports: a synthetic import takes about 5 s, and the slow tests spend their time
+   in repeated headless launches (annotation scripts, queries, compare), not imports. Most imports in the
+   named files are of distinct programs and many tests mutate their project. Copying a project to a new
+   name does work, if needed later. The parallel run is bounded by `test_layout_recovers_a_record_array`
+   (about 2 min).
+4. Done. CI tiers: Linux runs the smoke test (`tools/smoke_test.py`) and the full suite with Ghidra in
+   parallel; Windows runs the suite without Ghidra, the smoke test, and the worker and MCP Ghidra tests.
+5. Done. Publish from CI: `gh workflow run release-ci.yml --ref main -f publish=true` checks the notes
+   (`docs/release-notes/X.Y.Z.md`) and that the tag is new, and after both test jobs pass tags the commit,
+   creates the release with the tested wheel, and sets the notes plus the run and changelog links.
+   Checked with actionlint (with shellcheck) and the notes assembly by hand; first real run is 1.3.0.
 
 Check: time the 1.3.0 release end to end and record it in docs/benchmarks.md.
 

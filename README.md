@@ -45,12 +45,12 @@ verification and configured for release CI.
 |---|---|---|---|
 | Local standalone suite | 3.14 | — | — |
 | Local suite with headless tests enabled | 3.14 | 12.2 | OpenJDK 25 |
-| Release CI configuration for the installed wheel | 3.12 | 12.2 | Temurin 25 |
-| Release CI Windows job: worker, MCP, and synthetic Ghidra tests | 3.12 | 12.2 | Temurin 25 |
+| Release CI Linux job: full suite with headless tests, in parallel | 3.12 | 12.2 | Temurin 25 |
+| Release CI Windows job: suite without Ghidra, smoke test, worker and MCP Ghidra tests | 3.12 | 12.2 | Temurin 25 |
 
 See the [release workflow](.github/workflows/release-ci.yml) for the exact CI setup. Run it manually
-on the release candidate to test the same wheel on Linux and Windows before publication. The [release steps](docs/releasing.md)
-list the rest.
+on the release candidate to test the same wheel on Linux and Windows; with `publish` it also tags the
+tested commit and publishes that wheel. The [release steps](docs/releasing.md) list the rest.
 
 ### Try a synthetic program
 
@@ -1887,8 +1887,9 @@ The following optional checks use original tool outputs and releases.
 | `RETRORE_AMIGA_OVERLAY_DIR` | An original hierarchical executable named `overlay` |
 | `RETRORE_DPAINT_AMIGA_DIR` | `dpaint` from the 1986 DeluxePaint I disk. With Ghidra, the test imports it and decompiles an overlay entry. [Release background](https://computerhistory.org/blog/electronic-arts-deluxepaint-early-source-code/) |
 
-Release CI builds one wheel and runs the synthetic suites with headless tests on Linux and Windows.
-After both jobs pass, use that wheel from the workflow artifacts for the GitHub release.
+Release CI builds one wheel, runs the full synthetic suite with headless tests on Linux, and runs the
+suite without Ghidra, a smoke test, and the worker and MCP headless tests on Windows. When both jobs
+pass and `publish` is set, it publishes that wheel as the GitHub release.
 [Release workflow](.github/workflows/release-ci.yml)
 
 ### TLINK 4.0 VROOMM probe

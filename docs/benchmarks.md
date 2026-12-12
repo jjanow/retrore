@@ -223,3 +223,18 @@ print(json.dumps({"full_one_shot": full_summary, "focused_warm": focused_summary
                   "worker_startup": startup}, indent=2))
 PY
 ```
+
+## Full suite in parallel (REL-1), 2026-12-12
+
+Full suite with Ghidra 12.2 on the 16-thread development machine, `pytest-xdist`:
+
+| Workers | Result | Wall time |
+|---|---|---|
+| 1 (serial) | 610 passed, 95 skipped | 24 min 56 s |
+| 8 | 610 passed, 95 skipped | 9 min 23 s |
+| 6 | 610 passed, 95 skipped | 8 min 48 s |
+
+Slowest tests in the 6-worker run (times inflated by contention): `test_layout_recovers_a_record_array`
+125 s, `test_annotations_follow_instructions_with_changed_offsets` 85 s,
+`test_recovers_far_prototype_and_reports_undefined_bytes` 81 s, `test_dos_bulk_queries` 78 s. A synthetic
+C64 import alone takes about 5 s, and `tools/smoke_test.py` (help, MCP tool list, import, query) about 19 s.
