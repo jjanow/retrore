@@ -264,6 +264,24 @@ QUERIES = {
         "fields_scope": "result",
         "echo": [],
     },
+    "immediates": {
+        "description": "find instructions whose immediate operand holds an address, such as a string's offset",
+        "parameters": {
+            "addresses": {"type": "array", "minItems": 1, "maxItems": MAX_LOOKUPS, "items": _address(),
+                          "description": "addresses the immediates may hold"},
+            "segments": {"type": "array", "maxItems": 4096,
+                         "items": {"type": "string", "pattern": "[0-9a-fA-F]{1,4}",
+                                   "description": "hexadecimal segment"},
+                         "description": "DOS code segments: an instruction's CS is the nearest one at or below it "
+                                        "(default: the start of its unit)"},
+            **_paging(1000, 100, "instructions per address"),
+            "compact": _COMPACT,
+        },
+        "any_of": [["addresses"]],
+        "fields": ["address", "instructions", "total"],
+        "fields_scope": "record",
+        "echo": [],
+    },
 }
 
 # Messages kept from the original validator.

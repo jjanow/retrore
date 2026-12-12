@@ -10,7 +10,7 @@ from bisect import bisect_right
 from pathlib import Path
 
 from .image import PC98_FORMAT
-from .search import ENCODINGS, PLATFORM_ENCODINGS, SearchError, _load, _with_files
+from .search import ENCODINGS, PLATFORM_ENCODINGS, SearchError, _load, _with_files, segmented
 
 FORMS = ("pascal", "zero", "dollar", "plain")  # Most specific first: overlaps keep the earlier form.
 DEFAULT_MIN_LENGTH = 4
@@ -281,24 +281,53 @@ def find_strings(
     }
 
 
-def string_references(report: dict, project: Path, *, program: str | None = None,
+def _code_segments(export: Path) -> list[str]:
+    """Return the DOS segments an instruction's CS can hold: unit segments, their linked segments, and the
+    root's load, entry, and relocated segments."""
+    from .overlays import _root_code_segments
+    image, program, units = _load(export)
+    if not segmented(program):
+        return []
+    found = {unit.segment for unit in units if unit.segment is not None}
+    for unit in program["units"]:
+        found.update(unit["segment"] + offset // 16 for offset in unit.get("segment_offsets", ()))
+    if program.get("format", "MZ") == "MZ" and program.get("entry"):
+        found.update(_root_code_segments(image, program))
+    return [f"{segment:04x}" for segment in sorted(found) if 0 <= segment <= 0xFFFF]
+
+
+def string_references(report: dict, export: Path, project: Path, *, program: str | None = None,
                       timeout: float | None = None) -> dict:
-    """Add the incoming Ghidra references to any stored byte of each string on the page, in one batch."""
+    """Add Ghidra's references to each string on the page, and the instructions whose immediate operand holds
+    its address, in one batch.
+
+    `references` are the incoming references to any stored byte (a terminator aside). `immediates` are
+    candidates Ghidra did not record: instructions whose immediate operand equals the string's first stored
+    byte as an offset from CS or the tracked DS (DOS), or as an address (flat formats).
+    """
     from .ghidra import query_batch
+    from .queries import MAX_LOOKUPS
     rows = report["strings"]
     report["project"] = str(project)
     if not rows:
         report["referenced"] = 0
         return report
-    requests = [{"command": "xrefs", "address": row["unit_address"], "size": min(row["size"], MAX_REFERENCE_BYTES),
-                 "direction": "incoming", "fields": ["incoming"], "compact": True,
-                 "limit": REFERENCES_PER_STRING} for row in rows]
-    # A terminator is not part of the text a reference points at.
-    for request, row in zip(requests, rows):
-        if row["form"] in ("zero", "dollar") and row["size"] > 1:
-            request["size"] = min(row["size"] - 1, MAX_REFERENCE_BYTES)
+    requests = []
+    for row in rows:
+        # A terminator is not part of the text a reference points at.
+        size = row["size"] - (1 if row["form"] in ("zero", "dollar") and row["size"] > 1 else 0)
+        requests.append({"command": "xrefs", "address": row["unit_address"], "size": min(size, MAX_REFERENCE_BYTES),
+                         "direction": "incoming", "fields": ["incoming"], "compact": True,
+                         "limit": REFERENCES_PER_STRING})
+    segments = _code_segments(export)
+    for first in range(0, len(rows), MAX_LOOKUPS):
+        request = {"command": "immediates", "addresses": [row["unit_address"] for row in rows[first:first + MAX_LOOKUPS]],
+                   "compact": True, "limit": REFERENCES_PER_STRING}
+        if segments:
+            request["segments"] = segments
+        requests.append(request)
     results = query_batch(project, requests, timeout=timeout, program=program)["results"]
-    for row, result in zip(rows, results, strict=True):
+    for row, result in zip(rows, results[:len(rows)], strict=True):
         if "error" in result:
             row["references_error"] = result["error"]
             continue
@@ -309,7 +338,23 @@ def string_references(report: dict, project: Path, *, program: str | None = None
             for ref in found.get("incoming", ())
         ]
         row["reference_count"] = found.get("pagination", {}).get("incoming", {}).get("total", len(row["references"]))
-    report["referenced"] = sum(1 for row in rows if row.get("reference_count"))
+    for index, result in enumerate(results[len(rows):]):
+        chunk = rows[index * MAX_LOOKUPS:(index + 1) * MAX_LOOKUPS]
+        if "error" in result:
+            for row in chunk:
+                row["immediates_error"] = result["error"]
+            continue
+        for row, found in zip(chunk, result["result"]["addresses"], strict=True):
+            if "error" in found:
+                row["immediates_error"] = found["error"]
+                continue
+            row["immediates"] = [
+                {"from": site["address"], "instruction": site["instruction"], "segment": site["segment"],
+                 "function": (site["function"] or {}).get("name")}
+                for site in found["instructions"]
+            ]
+            row["immediate_count"] = found["total"]
+    report["referenced"] = sum(1 for row in rows if row.get("reference_count") or row.get("immediate_count"))
     return report
 
 
@@ -325,4 +370,5 @@ def strings_report(
             raise SearchError(f"limit must be at most {MAX_REFERENCE_STRINGS} with a project")
     report = find_strings(export, unit=unit, encodings=encodings, min_length=min_length, forms=forms, limit=limit,
                           offset=offset, file_offsets=file_offsets)
-    return report if project is None else string_references(report, project, program=program, timeout=timeout)
+    return report if project is None else string_references(report, export, project, program=program,
+                                                                timeout=timeout)

@@ -848,7 +848,7 @@ def _batch(args: argparse.Namespace) -> int:
 
 
 _REGISTRY_COMMANDS = ("functions", "symbols", "inventory", "callgraph", "context", "coverage", "layout", "indirect",
-                      "record-writes", "disasm", "project-summary")
+                      "record-writes", "disasm", "project-summary", "immediates")
 
 
 def _add_query_parser(commands: argparse._SubParsersAction, command: str) -> argparse.ArgumentParser:
@@ -992,6 +992,16 @@ def _registry_query(args: argparse.Namespace) -> int:
             print("Use --json for the full range.")
         if report["next_address"]:
             print(f"Continue at {_location(report['next_address'])}")
+    elif command == "immediates":
+        for row in report["addresses"]:
+            if "error" in row:
+                print(f"{row['query']}: {row['error']['message']}")
+                continue
+            print(f"{_location(row['address'])}  {row['total']} instructions")
+            for site in row["instructions"][:_PREVIEW_LIMIT]:
+                where = f"{site['segment']}  " if site["segment"] else ""
+                name = f"  {site['function']['name']}" if site["function"] else ""
+                print(f"  {_location(site['address'])}  {where}{site['instruction']}{name}")
     elif command == "project-summary":
         print(f"{report['program']}  {report['language']}  {report['function_count']} functions")
         _print_page(report, "units", [f"{row['name']}  {row['size']} bytes" for row in report["units"]])
