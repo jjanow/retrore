@@ -29,6 +29,7 @@ from .emulator import DEFAULT_INSTRUCTION_LIMIT
 from .containers import inspect_members
 from .errors import CONTRACT_VERSION
 from .case_chains import read_case_chain
+from .decode import FIELD_HELP, MAX_ROWS as MAX_DECODE_ROWS, decode_table
 from .compare import DEFAULT_LIMIT as COMPARE_LIMIT, MAX_LIMIT as COMPARE_MAX_LIMIT, compare_projects
 from .evidence import ADDRESS_SPACES, FILE_OFFSET_KINDS, MAX_BYTES, inspect_bytes, map_address
 from .ghidra import QUERY_TIMEOUT, GhidraError, cancellable, check_cancelled, check_timeout, query, query_batch
@@ -367,6 +368,47 @@ def _call_routine(arguments: dict) -> dict:
                        data_segment=data_segment)
 
 
+def _decode_tool() -> dict:
+    return {
+        "name": "decode",
+        "title": "retrore decode",
+        "description": "Decode typed records or tables from the initialized bytes of an export, as `retrore "
+                       "decode --json` does: integer fields, far and near pointers resolved to unit addresses, "
+                       "Pascal and C strings, and raw bytes. Address data-segment tables as ds:OFFSET (the data "
+                       "segment comes from the map, or Turbo Pascal's startup). Tables that the program fills at "
+                       "run time are refused; run the code with the call tool instead.",
+        "inputSchema": {
+            "$schema": DIALECT,
+            "type": "object",
+            "properties": {
+                "export": _EXPORT,
+                "address": {"type": "string", "minLength": 1,
+                            "description": "unit:offset, seg:off, ds:OFFSET, SOURCE@OFFSET, or hex address"},
+                "fields": {"type": "string", "minLength": 1, "description": FIELD_HELP},
+                "count": {"type": "integer", "minimum": 1, "maximum": MAX_DECODE_ROWS,
+                          "description": "records (default 1)"},
+                "stride": {"type": "integer", "minimum": 1, "description": "bytes between records"},
+                "data_segment": {"type": "string", "pattern": "^[0-9a-fA-F]{1,4}$",
+                                 "description": "data segment override (hex)"},
+            },
+            "required": ["export", "address", "fields"],
+            "additionalProperties": False,
+        },
+    }
+
+
+def _call_decode(arguments: dict) -> dict:
+    export = _export_arguments("decode", arguments, {"address", "fields", "count", "stride", "data_segment"})
+    address, fields = _optional(arguments, "address", str), _optional(arguments, "fields", str)
+    if address is None or fields is None:
+        raise InvalidArguments("address and fields are required")
+    segment = _optional(arguments, "data_segment", str)
+    count = _optional(arguments, "count", int)
+    return decode_table(export, address, fields, count=1 if count is None else count,
+                        stride=_optional(arguments, "stride", int),
+                        ds=None if segment is None else int(segment, 16))
+
+
 def _relocations_tool() -> dict:
     return {
         "name": "relocations",
@@ -558,12 +600,12 @@ def _call_program(command: str, arguments: dict) -> dict:
 def tools() -> list[dict]:
     """Return every tool definition in a stable order."""
     definitions = query_definitions()
-    reserved = {"batch", "compare", "case_chain", "call", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
+    reserved = {"batch", "compare", "case_chain", "call", "decode", "where_is", "relocations", "lookup", *_EXPORT_EVIDENCE, *_PROGRAM_TOOLS} & definitions.keys()
     if reserved:
         raise RuntimeError(f"query names collide with adapter tools: {', '.join(sorted(reserved))}")
     document = query_schema()
     return [*(_query_tool(command, definition, document) for command, definition in definitions.items()),
-            _batch_tool(document), _compare_tool(), _where_is_tool(), _case_chain_tool(), _call_tool(), _relocations_tool(), _lookup_tool(),
+            _batch_tool(document), _compare_tool(), _where_is_tool(), _case_chain_tool(), _call_tool(), _decode_tool(), _relocations_tool(), _lookup_tool(),
             *map(_evidence_tool, _EXPORT_EVIDENCE), *map(_program_tool, _PROGRAM_TOOLS)]
 
 
@@ -728,6 +770,8 @@ def call_tool(name: str, arguments: dict) -> dict:
         run = _call_case_chain
     elif name == "call":
         run = _call_routine
+    elif name == "decode":
+        run = _call_decode
     elif name == "lookup":
         run = _call_lookup
     elif name in _EXPORT_EVIDENCE:

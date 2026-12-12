@@ -54,6 +54,7 @@ from .search import (
     search_pattern,
 )
 from .case_chains import read_case_chain
+from .decode import FIELD_HELP, decode_table
 from .signatures import PASCAL_DGROUP_FILE
 from .trace import TraceError, import_trace
 from .toolchain import ToolchainError, import_linker_map, import_signatures
@@ -1095,6 +1096,23 @@ def _case_chain(args: argparse.Namespace) -> None:
         print("Use --json or a larger --limit for all cases.")
 
 
+def _decode(args: argparse.Namespace) -> None:
+    report = decode_table(args.export, args.address, args.fields, count=args.count, stride=args.stride,
+                          ds=args.ds)
+    if args.json:
+        print(json.dumps(report))
+        return
+
+    def show(value) -> str:
+        if isinstance(value, dict):
+            return value["unit_address"] or value["pointer"]
+        return repr(value) if isinstance(value, str) else str(value)
+
+    for row in report["rows"]:
+        where = row["address"]["unit_address"] or row["address"]["address"]
+        print(f"{where}  " + "  ".join(f"{name}={show(value)}" for name, value in row["values"].items()))
+
+
 def _lookup(args: argparse.Namespace) -> None:
     report = lookup_symbols(args.export, name=args.name, address=args.address, ignore_case=args.ignore_case,
                             limit=None if args.json else _PREVIEW_LIMIT)
@@ -1804,6 +1822,15 @@ def main(argv: list[str] | None = None) -> int:
                               help="the first compare, or a routine entry shortly before it (also SOURCE@OFFSET)")
     cases_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")
     cases_parser.add_argument("--limit", type=int, metavar="N", help="maximum cases to list")
+    decode_parser = commands.add_parser("decode", help="decode typed records or tables from an export's bytes")
+    decode_parser.add_argument("address", metavar="ADDR",
+                               help="unit:offset, seg:off, ds:OFFSET (data segment), or SOURCE@OFFSET")
+    decode_parser.add_argument("--export", metavar="OUT", type=Path, required=True, help="directory from retrore load")
+    decode_parser.add_argument("--fields", required=True, metavar="FIELDS", help=FIELD_HELP)
+    decode_parser.add_argument("--count", type=int, default=1, metavar="N", help="records to decode (default 1)")
+    decode_parser.add_argument("--stride", type=int, metavar="N", help="bytes between records (default: record size)")
+    decode_parser.add_argument("--ds", metavar="HEX", type=_hex_segment,
+                               help="data segment (default: from the map, or Turbo Pascal's from its startup)")
     map_parser = commands.add_parser("address-map", help="map a location across export address spaces")
     map_parser.add_argument("address", metavar="ADDR",
                             help="hexadecimal address or offset; with the default --from logical also SOURCE@OFFSET")
@@ -1886,7 +1913,7 @@ def main(argv: list[str] | None = None) -> int:
                               help="place a unit at a linear runtime address or mark it unmapped")
     trace_parser.add_argument("--apply", action="store_true", help="apply reviewed trace additions to the Ghidra project")
     for command in (import_parser, decomp_parser, gaps_parser, batch_parser, search_parser, call_parser, fixture_parser,
-                    trace_parser, relocs_parser, lookup_parser, cases_parser):
+                    trace_parser, relocs_parser, lookup_parser, cases_parser, decode_parser):
         command.add_argument("--json", action="store_true", help="print JSON")
     for command in (import_parser, decomp_parser, gaps_parser, batch_parser, *map(commands.choices.get, address_queries),
                     *map(commands.choices.get, _REGISTRY_COMMANDS), trace_parser):
@@ -1970,6 +1997,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "case-chain":
             _case_chain(args)
+            return 0
+        if args.command == "decode":
+            _decode(args)
             return 0
         if args.command == "address-map":
             report = map_address(args.export, args.address, space=args.space, source=args.source, member=args.member,
