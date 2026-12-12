@@ -292,7 +292,7 @@ def check_ghidra() -> tuple[dict, dict]:
     try:
         launcher = ghidra._headless()
     except ghidra.GhidraError as error:
-        return _check("ghidra", "error", str(error).split(". ")[0],
+        return _check("ghidra", "warn", str(error).split(". ")[0],
                       "install Ghidra and set GHIDRA_HOME to the directory that contains support/analyzeHeadless; "
                       "file inspection and export work without it"), {}
     home = launcher.parent.parent

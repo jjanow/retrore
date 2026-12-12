@@ -225,7 +225,7 @@ def test_ghidra_and_java_checks(isolated, monkeypatch):
 
     monkeypatch.setenv("GHIDRA_HOME", str(isolated / "no-ghidra"))
     missing, properties = doctor.check_ghidra()
-    assert missing["status"] == "error" and "GHIDRA_HOME" in missing["fix"] and properties == {}
+    assert missing["status"] == "warn" and "GHIDRA_HOME" in missing["fix"] and properties == {}
 
 
 def test_dependency_check():
@@ -281,10 +281,14 @@ def test_doctor_command_json_and_text(isolated, monkeypatch, capsys):
     assert checks["release"]["status"] == "skipped" and checks["deployment"]["status"] == "skipped"
     assert report["summary"]["error"] == 0 and report["summary"]["skipped"] == 2
 
+    # A missing Ghidra is a warning: file inspection and export work without it.
     monkeypatch.setenv("GHIDRA_HOME", str(isolated / "no-ghidra"))
-    assert main(["doctor", "--offline"]) == 1
+    assert main(["doctor", "--offline"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == len(checks) and lines[2].startswith("error   ghidra: ") and ". Fix: " in lines[2]
+    assert len(lines) == len(checks) and lines[2].startswith("warn    ghidra: ") and ". Fix: " in lines[2]
+    monkeypatch.setenv("JAVA_HOME", str(isolated / "no-jdk"))
+    assert main(["doctor", "--offline"]) == 1
+    assert capsys.readouterr().out.splitlines()[3].startswith("error   java: ")
 
 
 def test_update_watch_notes_once():

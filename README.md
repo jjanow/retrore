@@ -56,7 +56,8 @@ tested commit and publishes that wheel. The [release steps](docs/releasing.md) l
 
 `retrore doctor` checks that the installation is ready and that nothing runs older code. It prints
 one line per check with its status (`ok`, `warn`, `error`, or `skipped`), and a fix for each check
-that is not `ok`. It exits with status 1 only when a check reports `error`.
+that is not `ok`. It exits with status 1 only when a check reports `error`. A missing Ghidra is a
+warning, since file inspection and export work without it.
 
 ```sh
 .venv/bin/retrore doctor
