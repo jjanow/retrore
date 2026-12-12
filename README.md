@@ -151,7 +151,7 @@ an optional exact Ghidra `program` name, and an optional `timeout` in seconds. `
 the same array `retrore batch` reads. `where_is` takes `export` and one of `bytes`, `string`, `constant`,
 or `pointer`. `bytes` and `address_map` take `export` and `address`. `compare` takes `before` and `after`
 projects and the CLI's options. `annotate` takes `project`, `edits` (objects with `address`, `kind`,
-`value`, and for comments `comment_type`), and `apply`. `case_chain`, `call`, and `decode` take `export`, `address`, and the CLI's
+`value`, and for comments `comment_type`), `apply`, and `replace`. `case_chain`, `call`, and `decode` take `export`, `address`, and the CLI's
 options, with repeatable options as arrays (`args` as integers, `stubs` as `ADDR=POP,AX` strings). A call runs through the same validation and
 functions as the CLI. Its `structuredContent` and text content hold the JSON that `--json` prints.
 An error result has `isError: true` and carries the `--json` error object with `code`, `message`,
@@ -1321,8 +1321,10 @@ Without `--apply` it previews, through the project's worker when one runs. Each 
 address it was given, the unit and offset it resolved to, and `add`, `unchanged`, or `conflict` with
 a reason, as `annotations import` does. `--apply` saves every addition in one transaction if no edit
 conflicts, otherwise nothing; with `--apply` a conflict exits with status 1. An existing manual
-function name or a different existing comment is a conflict, so an edit never overwrites earlier
-work; `annotations export` lists what is there. Applying stops the project's worker, since the
+function name or a different existing comment is a conflict, so an edit does not overwrite earlier
+work by accident; `annotations export` lists what is there. `--replace` (MCP `replace`) replaces such
+a name or comment instead: the change has status `replace`, its reason quotes the old value, and it
+counts among the additions. Applying stops the project's worker, since the
 worker holds the project read-only; the next query starts a new one.
 
 ### Reuse Ghidra annotations

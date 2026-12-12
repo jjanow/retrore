@@ -299,8 +299,8 @@ def _annotate_tool() -> dict:
                        "rename functions, label code or data, and add plate, pre, end-of-line, or post comments, "
                        "so later decomp, callers, and context output use the names. Previews by default; set "
                        "apply to save. Apply saves nothing if any edit conflicts: an existing manual name or a "
-                       "different existing comment, or no function at a function edit's address. Edits already "
-                       "present report as unchanged.",
+                       "different existing comment (unless replace is set), or no function at a function edit's "
+                       "address. Edits already present report as unchanged.",
         "inputSchema": {
             "$schema": DIALECT,
             "type": "object",
@@ -308,6 +308,9 @@ def _annotate_tool() -> dict:
                 "project": _PROJECT, "program": _PROJECT_PROGRAM,
                 "edits": {"type": "array", "minItems": 1, "maxItems": MAX_EDITS, "items": edit},
                 "apply": {"type": "boolean", "description": "save the edits if none conflicts (default false)"},
+                "replace": {"type": "boolean",
+                            "description": "replace a different manual function name or comment instead of "
+                                           "reporting a conflict (default false)"},
                 "timeout": _timeout_schema(f"{QUERY_TIMEOUT:g} seconds"),
             },
             "required": ["project", "edits"],
@@ -317,16 +320,17 @@ def _annotate_tool() -> dict:
 
 
 def _call_annotate(arguments: dict) -> dict:
-    unknown = arguments.keys() - {"project", "program", "edits", "apply", "timeout"}
+    unknown = arguments.keys() - {"project", "program", "edits", "apply", "replace", "timeout"}
     if unknown:
         raise InvalidArguments(f"unsupported options for annotate: {', '.join(sorted(unknown))}")
     project, timeout = _project(arguments), _timeout(arguments, QUERY_TIMEOUT)
-    apply = arguments.get("apply", False)
-    if type(apply) is not bool:
-        raise InvalidArguments("apply must be a boolean")
+    apply, replace = arguments.get("apply", False), arguments.get("replace", False)
+    if type(apply) is not bool or type(replace) is not bool:
+        raise InvalidArguments("apply and replace must be booleans")
     program = _optional(arguments, "program", str) or "image.bin"
     with _project_session(project):
-        return annotate(project, arguments.get("edits"), apply=apply, program=program, timeout=timeout)
+        return annotate(project, arguments.get("edits"), apply=apply, replace=replace, program=program,
+                        timeout=timeout)
 
 
 def _call_case_chain(arguments: dict) -> dict:

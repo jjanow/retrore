@@ -707,6 +707,6 @@ def test_annotate_tool_checks_edits_before_ghidra(tmp_path):
                                                 "comment_type": "side"}]})["message"]
     assert "unsupported" in error({"edits": [{"address": "0", "kind": "label", "value": "x",
                                               "comment_type": "pre"}]})["message"]
-    assert "apply must be" in error({"edits": [{"address": "0", "kind": "label", "value": "x"}], "apply": 1})["message"]
+    assert "apply and replace must be" in error({"edits": [{"address": "0", "kind": "label", "value": "x"}], "apply": 1})["message"]
     missing = error({"edits": [{"address": "0", "kind": "label", "value": "x"}]})
     assert missing["code"] == "project_not_found"

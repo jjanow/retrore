@@ -488,6 +488,20 @@ def test_annotate_names_and_comments_by_address(tmp_path, capsys):
     assert conflict["changes"][0]["reason"] == "a manual function name already exists"
     assert conflict["changes"][1]["status"] == "unchanged"
     assert export_annotations(project) == after
+
+    replaced = call_tool("annotate", {"project": str(project), "apply": True, "replace": True, "edits": [
+        {"address": "c000", "kind": "function", "value": "other_name"},
+        {"address": "c000", "kind": "comment", "value": "New ☃ text"},
+        {"address": "c002", "kind": "comment", "comment_type": "eol", "value": "border colour"},
+    ]})["structuredContent"]
+    assert replaced["applied"] and replaced["additions"] == 2 and replaced["conflicts"] == 0
+    assert [change["status"] for change in replaced["changes"]] == ["replace", "replace", "unchanged"]
+    assert replaced["changes"][0]["reason"] == "replaces set_border"
+    assert replaced["changes"][1]["reason"] == "replaces: Set the ☃ border"
+    assert ghidra.query(project, {"command": "decomp", "address": "c000"})["name"] == "other_name"
+    rows = {(row["kind"], row.get("comment_type"), row.get("value")) for row in export_annotations(project)["annotations"]}
+    assert {("function_name", None, "other_name"), ("comment", "PRE", "New ☃ text")} <= rows
+    assert ("function_name", None, "set_border") not in rows
     assert main(["annotate", "--project", str(project), "--label", "nowhere:1=x", "--json"]) == 1
     assert "unknown unit" in json.loads(capsys.readouterr().err)["error"]["message"]
 

@@ -13,6 +13,7 @@ Deliverable IDs never change (grep `^### DOS-1` here). Links are repointed for t
 | X1-1 | [Export X1turbo banked memory and device ports](../../README.md#x1turbo-memory-banks-and-devices) | Complete | None |
 | PC98-1 | [Catalog and load PC-98 FAT12 members with byte provenance](../../README.md#nec-pc-98-loader) | Complete | None |
 | DOS-4 | [Oracle and pairing tools from Gold Box feedback](#dos-4--oracle-and-pairing-tools) | Complete (1.2.0) | None |
+| AGENT-1 | [Name and comment in one call](#agent-1--name-and-comment-in-one-call) | Complete (ships in 1.3.0) | None |
 
 ### DOS-1 · Static cross-overlay call
 
@@ -86,3 +87,22 @@ routine left the same 68 far pointers. `case-chain` read both games' script-opco
 0x00–0x3D and 0x00–0x40, each without 0x1F, matching the project's notes. `compare` went from 182
 to 647 pairs (details and caveats in [validation](../validation.md)). Synthetic tests cover each tool.
 
+### AGENT-1 · Name and comment in one call
+
+**Question.** An agent has worked out what a routine or global is; it should record that in the Ghidra
+project right away, so later `decomp`, `callers`, and `context` output reads better. Before this only
+`annotations import` of a whole document could write.
+
+**Delivered (2026-12-12).** `retrore annotate` and the MCP tool `annotate`: `--function`, `--label`,
+`--plate`/`--pre`/`--eol`/`--post ADDR=…` or `--edits FILE` (up to 256), preview by default, `--apply`,
+and `--replace` (user, 2026-12-12) to replace a different manual function name or comment. The read-only
+`edits` mode of `RetroreQuery.java` resolves addresses as queries do and builds a version 1 annotation
+document, previewed through the worker; apply stops the worker and replays that same document with
+`RetroreAnnotations.java` in a writable launch. A label at a function entry is refused (Ghidra would
+rename the function); use `--function`.
+
+**Check.** `test_annotate_names_and_comments_by_address` (tests/test_evidence.py): rename, comments,
+`decomp` shows the name, `annotations export` round-trips, conflicts, replace.
+`test_annotate_previews_in_the_worker_and_applies_after_stopping_it` (tests/test_worker.py, Windows tier
+too): the preview runs in the hosted worker, apply stops it, the next query starts a new one. A manual
+run through `retrore mcp` previewed in 0.0 s and applied in 3.4 s.

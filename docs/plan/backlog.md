@@ -37,20 +37,7 @@ Check: time the 1.3.0 release end to end and record it in docs/benchmarks.md.
 Ideas taken from REA's tool surface that fit retrore's scope (2026-12-12). Each builds on existing pieces;
 ship them together as 1.3.0, with CLI, MCP, JSON contract, README, and synthetic tests for each.
 
-### AGENT-1 · Name and comment in one call
-
-Question: an agent has worked out what a routine or global is; it should record that in the Ghidra project
-right away, so later `decomp`, `callers`, and `context` output reads better. Today only `annotations import`
-of a whole document can write.
-Shape: a batched write tool (names for functions, labels, and data; plate, pre, and end-of-line comments)
-over the persistent worker, with a preview by default and `--apply`, reporting conflicts as
-`annotations import` does. Reuse the annotation document format internally.
-Check: rename a function and add a comment in a synthetic project, then `decomp` shows the new name and
-`annotations export` round-trips it.
-Status 2026-12-12: built on branch `agent-1` (`retrore annotate`, MCP tool `annotate`); the check passes
-(`test_annotate_names_and_comments_by_address`), and a manual run through `retrore mcp` previewed via
-the worker, applied, and `decomp` showed the new name. Open question: allow replacing an earlier name
-or comment (today a conflict, as in `annotations import`)?
+AGENT-1 (name and comment in one call) is done, on `main` for 1.3.0: see done.md.
 
 ### AGENT-2 · Call path between two routines
 

@@ -175,9 +175,14 @@ public class RetroreAnnotations extends GhidraScript {
         return currentProgram.getLanguageID().toString();
     }
 
+    // Set by a "replace" argument (retrore annotate --replace): a function name or comment that differs from
+    // an existing manual one is replaced instead of reported as a conflict.
+    private boolean replace;
+
     @Override
     public void run() throws Exception {
         var args = getScriptArgs();
+        replace = args.length == 4 && args[2].equals("replace");
         Map<String, Object> report;
         try {
             report = args[0].equals("export") ? exportAnnotations() :
@@ -639,7 +644,7 @@ public class RetroreAnnotations extends GhidraScript {
             var change = check(item, staged, layoutRanges, storageBlocks, ambiguousUnits);
             if (change.status().equals("conflict")) {
                 conflicts++;
-            } else if (change.status().equals("add")) {
+            } else if (change.status().equals("add") || change.status().equals("replace")) {
                 additions++;
             }
             changes.add(change);
@@ -655,7 +660,7 @@ public class RetroreAnnotations extends GhidraScript {
                 }
                 for (var change : changes) {
                     monitor.checkCancelled();
-                    if (change.status().equals("add")) {
+                    if (change.status().equals("add") || change.status().equals("replace")) {
                         add(change.item(), change.address(), staged);
                     }
                 }
@@ -768,7 +773,8 @@ public class RetroreAnnotations extends GhidraScript {
                 return new Change(item, address, "unchanged", "");
             }
             if (function.getSymbol().getSource() == SourceType.USER_DEFINED) {
-                return new Change(item, address, "conflict", "a manual function name already exists");
+                return replace ? new Change(item, address, "replace", "replaces " + function.getName()) :
+                    new Change(item, address, "conflict", "a manual function name already exists");
             }
         } else if (isLabel(item.kind())) {
             var namespace = item.kind().equals("local_label") ? owner : currentProgram.getGlobalNamespace();
@@ -788,7 +794,8 @@ public class RetroreAnnotations extends GhidraScript {
                 return new Change(item, address, "unchanged", "");
             }
             if (previous != null) {
-                return new Change(item, address, "conflict", "a different comment already exists");
+                return replace ? new Change(item, address, "replace", "replaces: " + previous) :
+                    new Change(item, address, "conflict", "a different comment already exists");
             }
         } else if (item.kind().equals("entry_point")) {
             if (symbols.isExternalEntryPoint(address)) {

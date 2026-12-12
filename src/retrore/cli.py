@@ -1788,6 +1788,8 @@ def main(argv: list[str] | None = None) -> int:
     annotate_parser.add_argument("--edits", type=Path, metavar="FILE",
                                  help="JSON list of {address, kind, value, comment_type} edits")
     annotate_parser.add_argument("--apply", action="store_true", help="save all changes if there are no conflicts")
+    annotate_parser.add_argument("--replace", action="store_true",
+                                 help="replace a different manual function name or comment instead of conflicting")
     annotate_parser.add_argument("--program", default="image.bin", metavar="NAME", help="Ghidra program name")
     annotate_parser.add_argument("--json", action="store_true", help="print JSON")
     annotate_parser.add_argument("--timeout", type=_seconds, default=QUERY_TIMEOUT, metavar="SECONDS")
@@ -2115,8 +2117,8 @@ def main(argv: list[str] | None = None) -> int:
                     print("Use --json to review unpaired functions and their candidates.")
             return 0
         if args.command == "annotate":
-            report = annotate(args.project, _annotate_edits(args), apply=args.apply, program=args.program,
-                              timeout=args.timeout)
+            report = annotate(args.project, _annotate_edits(args), apply=args.apply, replace=args.replace,
+                              program=args.program, timeout=args.timeout)
             if args.json:
                 print(json.dumps(report, ensure_ascii=False))
             else:
@@ -2124,8 +2126,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{status}  {report['additions']} additions  {report['conflicts']} conflicts  "
                       f"{report['unchanged']} unchanged")
                 for change in report["changes"]:
-                    if change["status"] == "conflict":
-                        print(f"  conflict  {change['address']}  {change['reason']}")
+                    if change["status"] in ("conflict", "replace"):
+                        print(f"  {change['status']}  {change['address']}  {change['reason']}")
                 if not args.apply and report["additions"] and not report["conflicts"]:
                     print("Use --apply to save the additions.")
             return int(bool(args.apply and report["conflicts"]))

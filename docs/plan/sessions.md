@@ -1,5 +1,15 @@
 # Older sessions (newest first)
 
+## 2026-12-12 (REL-1)
+
+Release CI is now tiered: Linux runs a wheel smoke test (`tools/smoke_test.py`) and the
+full Ghidra suite with `pytest -n auto`; Windows runs the suite without Ghidra, the smoke test, and the worker
+and MCP Ghidra tests. `-f publish=true` tags the tested commit and publishes the wheel with
+`docs/release-notes/X.Y.Z.md`. Second parallel split passed locally (`-n 6`: 610 passed, 95 skipped, 8 min 48 s).
+Deferred shared imports (step 3; revisit after the first tiered CI run): a trivial import takes about 5 s, headless launches dominate. Checked with actionlint
+and shellcheck; the new workflow has not run on GitHub yet (no CI without a release). Resume with 1.3.0
+(AGENT-1 to AGENT-4), then release it and time it to close REL-1.
+
 ## 2026-12-12 (release 1.2.0)
 
 Published [retrore 1.2.0](https://github.com/jjanow/retrore/releases/tag/v1.2.0)

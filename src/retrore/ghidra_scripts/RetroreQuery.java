@@ -192,7 +192,9 @@ public class RetroreQuery extends GhidraScript {
                 document = editDocument(request.getAsJsonArray("edits"));
                 input = Files.createTempFile("retrore-annotations-input", ".json");
                 Files.writeString(input, GSON.toJson(document));
-                arguments = new String[] {"preview", input.toString(), output.toString()};
+                arguments = request.has("replace") && request.get("replace").getAsBoolean() ?
+                    new String[] {"preview", input.toString(), "replace", output.toString()} :
+                    new String[] {"preview", input.toString(), output.toString()};
             } else if (mode.equals("preview")) {
                 input = Files.createTempFile("retrore-annotations-input", ".json");
                 Files.writeString(input, GSON.toJson(request.get("document")));

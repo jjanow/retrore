@@ -111,15 +111,18 @@ def _check_edits(edits: object) -> list[dict]:
     return rows
 
 
-def annotate(project: Path, edits: list[dict], *, apply: bool = False, program: str = "image.bin",
-             timeout: float | None = ghidra.QUERY_TIMEOUT) -> dict:
+def annotate(project: Path, edits: list[dict], *, apply: bool = False, replace: bool = False,
+             program: str = "image.bin", timeout: float | None = ghidra.QUERY_TIMEOUT) -> dict:
     """Name functions and addresses and add comments, given by address. Previews unless apply is set.
+
+    With replace, an edit that differs from an existing manual function name or comment replaces it
+    (status "replace", counted among the additions) instead of conflicting.
 
     The preview resolves the addresses into an annotation document and checks it in the project's worker;
     apply replays that same document in a writable launch, so the two see identical data.
     """
     ghidra._check_program_name(program)
-    request = {"mode": "edits", "edits": _check_edits(edits)}
+    request = {"mode": "edits", "edits": _check_edits(edits), "replace": replace}
     ghidra._require_project(project)
     report = (ghidra._report(project, "annotations", request, timeout) if program == "image.bin" else
               ghidra._oneshot(project, "annotations", request, timeout, program=program))
@@ -130,7 +133,7 @@ def annotate(project: Path, edits: list[dict], *, apply: bool = False, program: 
             path.write_text(json.dumps(document), encoding="utf-8")
             worker.stop(project)
             report = ghidra._run(project, ["-process", program, "-noanalysis"], "RetroreAnnotations.java",
-                                 "apply", str(path), timeout=timeout)
+                                 "apply", str(path), *(("replace",) if replace else ()), timeout=timeout)
     elif apply:
         report["applied"] = report["conflicts"] == 0
     for change, edit in zip(report["changes"], edits, strict=True):
