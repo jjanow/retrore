@@ -47,7 +47,7 @@ None open. Resume when a named reversing question has a reproducible blocker (ab
 
 ## Parked lane branches
 
-- `additions-goldbox-feedback`: DOS-4, complete and tested, waiting for the user to merge into `main`.
+None.
 
 ## Open questions for the user
 
@@ -59,5 +59,6 @@ None.
 addresses and `where-is --file-offsets`; three new `compare` pairing signals and `compare` over MCP;
 `case-chain`; the `emulator.Session` API with `call --arg/--stub/--before/--ds` and `call` over MCP;
 `decode`. Suite: 543 passed, 158 skipped (Ghidra compare tests also passed with `GHIDRA_HOME`). Checked on
-the por13/cotab13 exports and projects (see done.md). Work is on branch `additions-goldbox-feedback`,
-not merged; merging to `main` redeploys the MCP server.
+the por13/cotab13 exports and projects (see done.md). Merged to `main`, pushed, and redeployed to
+`~/.local/share/retrore`; running MCP servers need a `/mcp` reconnect. Resume when a named reversing
+question has a reproducible blocker.
