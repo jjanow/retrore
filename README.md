@@ -49,7 +49,8 @@ verification and configured for release CI.
 | Release CI Windows job: worker, MCP, and synthetic Ghidra tests | 3.12 | 12.2 | Temurin 25 |
 
 See the [release workflow](.github/workflows/release-ci.yml) for the exact CI setup. Run it manually
-on the release candidate to test the same wheel on Linux and Windows before publication.
+on the release candidate to test the same wheel on Linux and Windows before publication. The [release steps](docs/releasing.md)
+list the rest.
 
 ### Try a synthetic program
 
