@@ -1,5 +1,14 @@
 # Older sessions (newest first)
 
+## 2026-12-12 (AGENT-1)
+
+Shared imports (REL-1 step 3) stay deferred until the first tiered CI run (the 1.3.0
+release); logged in `docs/decisions-log.md`. AGENT-1 done and merged: `retrore annotate` and MCP `annotate`
+name functions, label code or data, and add comments by address; preview through the worker, `--apply`,
+`--replace` (user decision). Verified: default suite 547 passed; with Ghidra, `test_evidence.py` and
+`test_worker.py` 69 passed; manual `retrore mcp` run. Resume with AGENT-2. Running MCP sessions need a
+`/mcp` reconnect to see `annotate`.
+
 ## 2026-12-12 (REL-1)
 
 Release CI is now tiered: Linux runs a wheel smoke test (`tools/smoke_test.py`) and the

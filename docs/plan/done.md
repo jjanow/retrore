@@ -13,7 +13,11 @@ Deliverable IDs never change (grep `^### DOS-1` here). Links are repointed for t
 | X1-1 | [Export X1turbo banked memory and device ports](../../README.md#x1turbo-memory-banks-and-devices) | Complete | None |
 | PC98-1 | [Catalog and load PC-98 FAT12 members with byte provenance](../../README.md#nec-pc-98-loader) | Complete | None |
 | DOS-4 | [Oracle and pairing tools from Gold Box feedback](#dos-4--oracle-and-pairing-tools) | Complete (1.2.0) | None |
-| AGENT-1 | [Name and comment in one call](#agent-1--name-and-comment-in-one-call) | Complete (ships in 1.3.0) | None |
+| REL-1 | [Cut release time](#rel-1--cut-release-time) | Complete (1.3.0 release: 18 min 52 s) | None |
+| AGENT-1 | [Name and comment in one call](#agent-1--name-and-comment-in-one-call) | Complete (1.3.0) | None |
+| AGENT-2 | [Call path between two routines](#agent-2--call-path-between-two-routines) | Complete (1.3.0) | None |
+| AGENT-3 | [Strings inventory](#agent-3--strings-inventory) | Complete (1.3.0) | None |
+| AGENT-4 | [Setup and health check](#agent-4--setup-and-health-check-retrore-doctor) | Complete (1.3.0) | None |
 
 ### DOS-1 · Static cross-overlay call
 
@@ -106,3 +110,87 @@ rename the function); use `--function`.
 `test_annotate_previews_in_the_worker_and_applies_after_stopping_it` (tests/test_worker.py, Windows tier
 too): the preview runs in the hosted worker, apply stops it, the next query starts a new one. A manual
 run through `retrore mcp` previewed in 0.0 s and applied in 3.4 s.
+
+### AGENT-2 · Call path between two routines
+
+**Question.** How does routine A reach routine B (for example, a script dispatcher reaching a drawing
+routine)? `callgraph` only walks outward from one routine.
+
+**Delivered (2026-12-12).** Query `callpath FROM TO` (CLI, MCP, `batch`): breadth-first walk from A
+(`max_depth` 1–16, `max_nodes` up to 4096), distances back from B over the explored edges, then simple
+paths shortest first (`limit` up to 64, search budget 200,000 steps). Edges: calls (direct, call tables,
+proved indirect), jumps that leave a routine (tail jumps, overlay stubs), and candidate targets of
+unresolved indirect sites from `retrore.indirect`, marked `CANDIDATE` with their evidence; at each
+length, paths without candidate steps come first; `proved_only` drops candidates. Each step groups every
+site between the two routines. Ghidra makes a stub a thunk, so it carries its overlay target's name.
+
+**Check.** tests/test_callpath.py: a synthetic export whose only path from the entry runs through a
+jump-table case, a far call to an overlay stub, the stub's far jump, and a call in the overlay (4
+steps; reverse direction and `--max-depth 3` find none); and a candidate step from `call far ss:[0]`
+that `--proved-only` removes. Pool of Radiance `START.EXE`: three 4-step paths in about 0.2 s warm.
+
+### AGENT-3 · Strings inventory
+
+**Question.** What text does this unit hold, and which code uses it? `where-is --string` only finds known
+text.
+
+**Delivered (2026-12-12).** `retrore strings --export DIR` (MCP `strings`): the platform's encodings
+(screen codes opt-in), Pascal, `$` (DOS and PC-98), zero-terminated, and plain forms, minimum length,
+an overlap rule (each byte in one string; Pascal, dollar, zero, plain), a noise filter, paging, and
+`--file-offsets`. With `--project`, one Ghidra batch per page reports references to any byte of each
+string (new `xrefs --size N`) and instructions whose immediate operand can hold its address (new
+`immediates` query), since Ghidra records no reference for `mov dx, offset msg`.
+
+**Check.** tests/test_strings.py: DOS forms, CP437, PETSCII and shifted PETSCII in one export,
+Shift-JIS, filters, paging, CLI against MCP; Ghidra tests for a READ reference and a CS immediate on MZ
+and for `lda` on C64. Pool of Radiance with `GAME.OVR`: 1,177 strings; in `tpov_0085` 74 of 75 have a
+reference or an immediate. Known noise: DS immediates near offset 0 match small constants.
+
+### AGENT-4 · Setup and health check (`retrore doctor`)
+
+**Question.** Is this installation ready, and is anything running stale code? (Running MCP servers kept
+1.1 code after a redeploy.)
+
+**Delivered (2026-12-12).** `retrore doctor [--offline] [--repo CHECKOUT] [--json]` (MCP `doctor`,
+offline by default): python, dependencies, ghidra (missing is a warning; user, 2026-12-12), java against
+Ghidra's minimum, deployment `COMMIT` against `main`, MCP servers and workers on older code, and the
+latest GitHub release (one request, 3 s timeout; failure is a warning; never installs anything). Exit 1
+only on `error`. `retrore mcp` and worker daemons write `proc-PID.json` records (version, commit, install
+time) in the worker runtime directory and remove them on exit; servers from 1.2.0 or older are not
+visible. A running MCP server appends a one-time note to a tool result when newer code is installed.
+
+**Check.** tests/test_doctor.py (14 tests): synthetic `GHIDRA_HOME`, `JAVA_HOME`, and deploy directories,
+fake stale worker and MCP records, stubbed release responses (newer, same, unreachable), the update note
+in a real `serve()` session. No network in the suite.
+
+### REL-1 · Cut release time
+
+The 1.2.0 release took about 75 minutes (2026-12-12): a 25-minute local full suite with Ghidra, then release
+CI ran the same suite again on Linux and twice on Windows, one test at a time. Target: 20 to 30 minutes, with
+no step waiting on the agent.
+
+Status 2026-12-12: done. Steps 1, 2, 4 and 5 are in place (see docs/releasing.md); step 3 was not needed.
+
+1. Done. Release steps: no local full Ghidra suite before a release; CI owns the full run on the tested wheel.
+2. Done. Parallel tests with `pytest-xdist`: two local splits passed (`-n 8` 9 min 23 s, `-n 6` 8 min 48 s,
+   both 610 passed, 95 skipped; serial 24 min 56 s). Release CI runs `-n auto`. No test needed a serial mark.
+3. Deferred; revisit after the first tiered CI run (the 1.3.0 release; user, 2026-12-12). Sharing Ghidra imports: only a trivial C64 import was timed (about 5 s); the
+   larger DOS and X68k imports were not. The duration profile suggests the slow tests spend their time
+   in repeated headless launches (annotation scripts, queries, compare), not imports. Most imports in the
+   named files are of distinct programs and many tests mutate their project. Copying a project to a new
+   name does work, if needed later. The parallel run is bounded by `test_layout_recovers_a_record_array`
+   (about 2 min). Revisit if that run is still slow on Linux.
+4. Done. CI tiers: Linux runs the smoke test (`tools/smoke_test.py`) and the full suite with Ghidra in
+   parallel; Windows runs the suite without Ghidra, the smoke test, and the worker and MCP Ghidra tests.
+   Other Ghidra tests (including paths with spaces) now run on Linux only.
+5. Done. Publish from CI: `gh workflow run release-ci.yml --ref main -f publish=true` checks the notes
+   (`docs/release-notes/X.Y.Z.md`) and that the tag is new, and after both test jobs pass tags the commit,
+   creates the release with the tested wheel, and sets the notes plus the run and changelog links.
+   Checked with actionlint (with shellcheck) and the notes assembly by hand; first real run is 1.3.0.
+
+Check: time the 1.3.0 release end to end and record it in docs/benchmarks.md.
+
+**Result (2026-12-12).** The 1.3.0 release workflow ran 18 min 52 s from dispatch to the published release
+(run 49041212753): build 9 s; Windows 4 min 20 s; Linux 18 min 15 s, of which the full Ghidra suite took
+17 min 34 s (646 passed, 95 skipped, `-n auto`); publish 15 s. No step waited on the agent. Within the
+20 to 30 minute target, so shared imports (step 3) are dropped. Details in docs/benchmarks.md.

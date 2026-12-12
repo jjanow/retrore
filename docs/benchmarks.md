@@ -238,3 +238,20 @@ Slowest tests in the 6-worker run (times inflated by contention): `test_layout_r
 125 s, `test_annotations_follow_instructions_with_changed_offsets` 85 s,
 `test_recovers_far_prototype_and_reports_undefined_bytes` 81 s, `test_dos_bulk_queries` 78 s. A synthetic
 C64 import alone takes about 5 s, and `tools/smoke_test.py` (help, MCP tool list, import, query) about 19 s.
+
+## Release workflow (REL-1), 2026-12-12
+
+The 1.3.0 release, the first run of the tiered release workflow (`gh workflow run release-ci.yml --ref main
+-f publish=true`, run 49041212753 on GitHub-hosted runners):
+
+| Job | Wall time | Result |
+|---|---|---|
+| `build` (wheel, notes and tag checks) | 9 s | passed |
+| `windows` (suite without Ghidra, smoke test, worker and MCP Ghidra tests) | 4 min 20 s | 543 passed, 179 skipped; 105 passed, 2 skipped |
+| `linux` (smoke test, full Ghidra suite with `-n auto`) | 18 min 15 s | 646 passed, 95 skipped in 17 min 34 s |
+| `publish` (tag, release, notes) | 15 s | published v1.3.0 |
+| Dispatch to published release | 18 min 52 s | |
+
+The 1.2.0 release took about 75 minutes (a 25-minute local full suite, then a serial CI run on Linux and two
+on Windows). Before dispatching 1.3.0 the agent ran only the default suite (about 40 s) and the Ghidra tests
+for the changed areas (239 tests, 90 s with `-n 8`).

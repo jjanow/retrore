@@ -11,8 +11,8 @@ the work needs them.
 
 | File | What's in it | When to read it |
 | --- | --- | --- |
-| [docs/plan/done.md](docs/plan/done.md) | finished deliverables DOS-1 to DOS-4, X1-1, PC98-1, AGENT-1: table, questions, acceptance checks | when a deliverable ID comes up |
-| [docs/plan/backlog.md](docs/plan/backlog.md) | open items REL-1, AGENT-2 to AGENT-4 (1.3.0), LINK-1 to LINK-3 (REA) | when picking up an item |
+| [docs/plan/done.md](docs/plan/done.md) | finished deliverables DOS-1 to DOS-4, X1-1, PC98-1, REL-1, AGENT-1 to AGENT-4: table, questions, acceptance checks | when a deliverable ID comes up |
+| [docs/plan/backlog.md](docs/plan/backlog.md) | open items LINK-1 to LINK-3 (REA) | when picking up an item |
 | [docs/plan/sessions.md](docs/plan/sessions.md) | older "Last session" entries, newest first | when history matters |
 | [docs/validation.md](docs/validation.md) | tested formats and original releases | before opt-in validation |
 | [docs/benchmarks.md](docs/benchmarks.md) | measurements (DOS-3 and others) | when cost is in question |
@@ -30,8 +30,9 @@ carry enough evidence for a reviewer to check them against the input. A single b
 the cost of answering the static question. The three DOS deliverables met their acceptance checks
 on 2026-11-25, and the project moved to maintenance.
 
-The loader, Ghidra import, structured traces, evidence queries, and persistent worker already
-shipped in [1.0.0](https://github.com/jjanow/retrore/releases/tag/v1.0.0). Use those entry points.
+The loader, Ghidra import, structured traces, evidence queries, and persistent worker shipped in
+[1.0.0](https://github.com/jjanow/retrore/releases/tag/v1.0.0); the agent workflow tools (`annotate`,
+`callpath`, `strings`, `doctor`) in [1.3.0](https://github.com/jjanow/retrore/releases/tag/v1.3.0).
 The [README](README.md) documents current capabilities, and the
 [validation reference](docs/validation.md) records tested formats and original releases.
 
@@ -46,11 +47,10 @@ check can show that it is resolved. Platform-wide feature parity is deferred.
 
 Details in [docs/plan/backlog.md](docs/plan/backlog.md) (grep by ID).
 
-1. 1.3.0 agent workflow tools, shipped together:
-   AGENT-1 name and comment in one call (done) · AGENT-2 call path between two routines ·
-   AGENT-3 strings inventory · AGENT-4 `retrore doctor`.
-   Release it with the new flow (docs/releasing.md) and time it: that closes REL-1.
-2. After 1.3.0, links with REA: LINK-1 proposal issue → LINK-2 docs pointer → LINK-3 interop (only if wanted).
+1. Links with REA (user picks this up next session): LINK-1 proposal issue → LINK-2 docs pointer →
+   LINK-3 interop (only if wanted).
+
+CI runs only for a tagged release or when nothing else can test it (native Windows or Mac runner).
 
 ## Parked lane branches
 
@@ -62,9 +62,10 @@ None.
 
 ## Last session
 
-2026-12-12 (AGENT-1). Shared imports (REL-1 step 3) stay deferred until the first tiered CI run (the 1.3.0
-release); logged in `docs/decisions-log.md`. AGENT-1 done and merged: `retrore annotate` and MCP `annotate`
-name functions, label code or data, and add comments by address; preview through the worker, `--apply`,
-`--replace` (user decision). Verified: default suite 547 passed; with Ghidra, `test_evidence.py` and
-`test_worker.py` 69 passed; manual `retrore mcp` run. Resume with AGENT-2. Running MCP sessions need a
-`/mcp` reconnect to see `annotate`.
+2026-12-12 (1.3.0). AGENT-2 `callpath`, AGENT-3 `strings` (with the `immediates` query and `xrefs --size`),
+and AGENT-4 `retrore doctor` (missing Ghidra is a warning; user) built, merged, and released as
+[retrore 1.3.0](https://github.com/jjanow/retrore/releases/tag/v1.3.0) with AGENT-1. Verified: default
+suite 576 passed; Ghidra tests for changed areas 239 passed; release CI (Linux full suite 646 passed,
+Windows tiers) and publish in 18 min 52 s, which closes REL-1 (shared imports dropped). Deployed from the
+release wheel; `doctor` all ok. Non-release CI runs deleted; merged branches pruned. Running MCP sessions
+need `/mcp` to see the new tools. Resume with LINK-1.
