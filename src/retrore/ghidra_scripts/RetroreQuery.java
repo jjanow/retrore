@@ -80,6 +80,11 @@ public class RetroreQuery extends GhidraScript {
     private record DataSlice(List<SliceOperation> operations, boolean truncated) {}
     private record GraphNode(Routine function, int depth) {}
     private record GraphEdge(Object from, Object to, int calls) {}
+    private record PathSite(Object address, String kind, String reference, boolean candidate, List<String> evidence) {}
+    private record PathStep(Routine from, Routine to, boolean candidate, List<PathSite> sites) {}
+    private record CallPath(int length, boolean candidate, List<PathStep> steps) {}
+    private record PathEdge(Function to, Address site, String kind, String reference, boolean candidate,
+            List<String> evidence) {}
     private record FunctionParameter(String name, String type, String storage) {}
     private record CallTarget(Object target, Routine function, int calls) {}
     private record DataUse(Object address, String name, String type, Integer size, List<String> access,
@@ -851,6 +856,7 @@ public class RetroreQuery extends GhidraScript {
             case "symbols" -> symbols(request, options);
             case "inventory" -> inventory(request, options);
             case "callgraph" -> callGraph(request, options);
+            case "callpath" -> callPath(request, options);
             case "context" -> context(request, options);
             case "gaps" -> gaps(request, options);
             case "coverage" -> coverage(request, options);
@@ -1477,6 +1483,246 @@ public class RetroreQuery extends GhidraScript {
             report.put("pagination", pages);
         }
         return report;
+    }
+
+    // ---- callpath: shortest call paths between two routines ----
+
+    private static final int PATH_SEARCH_BUDGET = 200_000;
+
+    // Edges out of one routine: calls (direct, call tables, and proved indirect targets), jumps that leave the
+    // routine (tail jumps and overlay stubs), and candidate targets of unresolved indirect sites.
+    private List<PathEdge> pathEdges(Function function, boolean proved, int[] unresolved) throws Exception {
+        var manager = currentProgram.getReferenceManager();
+        var edges = new ArrayList<PathEdge>();
+        for (Address source : manager.getReferenceSourceIterator(function.getBody(), true)) {
+            monitor.checkCancelled();
+            for (var reference : manager.getReferencesFrom(source)) {
+                var type = reference.getReferenceType();
+                boolean call = isCall(reference);
+                if (!call && !type.isJump()) {
+                    continue;
+                }
+                var target = reference.getToAddress().isMemoryAddress()
+                    ? getFunctionContaining(reference.getToAddress()) : null;
+                if (target == null) {
+                    unresolved[0] += call ? 1 : 0;
+                    continue;
+                }
+                if (!call && target.equals(function)) {
+                    continue;
+                }
+                edges.add(new PathEdge(target, source, call ? "call" : "jump", type.toString(), false, List.of()));
+            }
+        }
+        var store = proved ? null : currentProgram.getUsrPropertyManager().getStringPropertyMap("retrore.indirect");
+        if (store != null) {
+            for (var instruction : currentProgram.getListing().getInstructions(function.getBody(), true)) {
+                monitor.checkCancelled();
+                String json = store.getString(instruction.getAddress());
+                if (json == null || !indirectSite(instruction) || instruction.getFlows().length > 0) {
+                    continue;
+                }
+                var stored = JsonParser.parseString(json).getAsJsonObject();
+                if (!stored.has("candidates")) {
+                    continue;
+                }
+                String kind = instruction.getFlowType().isCall() ? "call" : "jump";
+                for (var item : stored.getAsJsonArray("candidates")) {
+                    var entry = item.getAsJsonObject();
+                    var target = getFunctionContaining(linearAddress(entry.get("target").getAsLong()));
+                    if (target == null || (kind.equals("jump") && target.equals(function))) {
+                        continue;
+                    }
+                    var evidence = new ArrayList<String>();
+                    entry.getAsJsonArray("evidence").forEach(element -> evidence.add(element.getAsString()));
+                    edges.add(new PathEdge(target, instruction.getAddress(), kind, "CANDIDATE", true, evidence));
+                }
+            }
+        }
+        return edges;
+    }
+
+    private Map<String, Object> callPath(JsonObject request, Options options) throws Exception {
+        var start = containing(request.get("from").getAsString());
+        var goal = containing(request.get("to").getAsString());
+        int maxDepth = request.get("max_depth").getAsInt();
+        int maxNodes = request.get("max_nodes").getAsInt();
+        int maxPaths = request.get("limit").getAsInt();
+        boolean proved = request.get("proved_only").getAsBoolean();
+        boolean compact = options.compact();
+
+        // Breadth-first walk from the start, keeping each routine's outgoing edges grouped by target.
+        var functions = new HashMap<Address, Function>(Map.of(start.getEntryPoint(), start));
+        var depths = new HashMap<Address, Integer>(Map.of(start.getEntryPoint(), 0));
+        var adjacency = new HashMap<Address, LinkedHashMap<Address, List<PathEdge>>>();
+        var queue = new ArrayDeque<Function>(List.of(start));
+        int[] unresolved = {0};
+        boolean depthLimited = false;
+        boolean nodeLimited = false;
+        while (!queue.isEmpty()) {
+            var node = queue.poll();
+            int depth = depths.get(node.getEntryPoint());
+            if (node.equals(goal) && depth > 0) {
+                continue;  // Paths end at the goal; its own callees cannot shorten them.
+            }
+            var grouped = new LinkedHashMap<Address, List<PathEdge>>();
+            var edges = pathEdges(node, proved, unresolved);
+            edges.sort(Comparator.comparing(PathEdge::site).thenComparing(edge -> edge.to().getEntryPoint()));
+            for (var edge : edges) {
+                var entry = edge.to().getEntryPoint();
+                if (!depths.containsKey(entry)) {
+                    if (depth + 1 > maxDepth) {
+                        depthLimited = true;
+                        continue;
+                    }
+                    if (functions.size() >= maxNodes) {
+                        nodeLimited = true;
+                        continue;
+                    }
+                    functions.put(entry, edge.to());
+                    depths.put(entry, depth + 1);
+                    queue.add(edge.to());
+                }
+                grouped.computeIfAbsent(entry, key -> new ArrayList<>()).add(edge);
+            }
+            adjacency.put(node.getEntryPoint(), grouped);
+        }
+
+        // Distance from each explored routine to the goal over the explored edges.
+        var reverse = new HashMap<Address, List<Address>>();
+        adjacency.forEach((from, targets) -> targets.keySet().forEach(to ->
+            reverse.computeIfAbsent(to, key -> new ArrayList<>()).add(from)));
+        var remaining = new HashMap<Address, Integer>(Map.of(goal.getEntryPoint(), 0));
+        var pending = new ArrayDeque<Address>(List.of(goal.getEntryPoint()));
+        while (!pending.isEmpty()) {
+            var node = pending.poll();
+            for (var from : reverse.getOrDefault(node, List.of())) {
+                if (!remaining.containsKey(from)) {
+                    remaining.put(from, remaining.get(node) + 1);
+                    pending.add(from);
+                }
+            }
+        }
+
+        // Simple paths in order of length, preferring paths without candidate steps at each length.
+        var paths = new ArrayList<List<Address>>();
+        boolean pathLimited = false;
+        int[] budget = {PATH_SEARCH_BUDGET};
+        Integer shortest = start.equals(goal) ? Integer.valueOf(0) : remaining.get(start.getEntryPoint());
+        if (start.equals(goal)) {
+            paths.add(List.of(start.getEntryPoint()));
+        } else if (shortest != null) {
+            for (int length = shortest; length <= maxDepth && !pathLimited; length++) {
+                var found = new ArrayList<List<Address>>();
+                var trail = new ArrayList<Address>(List.of(start.getEntryPoint()));
+                boolean complete = enumeratePaths(trail, goal.getEntryPoint(), length, adjacency, remaining, found,
+                    budget, maxPaths - paths.size() + 1);
+                found.sort(Comparator.comparingInt(path -> candidateSteps(path, adjacency)));
+                for (var path : found) {
+                    if (paths.size() == maxPaths) {
+                        pathLimited = true;
+                        break;
+                    }
+                    paths.add(path);
+                }
+                if (!complete) {
+                    pathLimited = true;
+                }
+            }
+        }
+
+        var report = new LinkedHashMap<String, Object>();
+        if (options.includes("from")) {
+            report.put("from", routine(start, compact));
+        }
+        if (options.includes("to")) {
+            report.put("to", routine(goal, compact));
+        }
+        if (options.includes("shortest")) {
+            report.put("shortest", shortest);
+        }
+        if (options.includes("paths")) {
+            var records = new ArrayList<CallPath>();
+            for (var path : paths) {
+                var steps = new ArrayList<PathStep>();
+                boolean candidatePath = false;
+                for (int index = 0; index + 1 < path.size(); index++) {
+                    var edges = adjacency.get(path.get(index)).get(path.get(index + 1));
+                    var sites = new ArrayList<PathSite>();
+                    boolean candidateStep = true;
+                    for (var edge : edges) {
+                        candidateStep &= edge.candidate();
+                        sites.add(new PathSite(addressRecord(edge.site(), compact), edge.kind(), edge.reference(),
+                            edge.candidate(), edge.evidence()));
+                    }
+                    candidatePath |= candidateStep;
+                    steps.add(new PathStep(routine(functions.get(path.get(index)), compact),
+                        routine(functions.get(path.get(index + 1)), compact), candidateStep, sites));
+                }
+                records.add(new CallPath(steps.size(), candidatePath, steps));
+            }
+            report.put("paths", records);
+        }
+        if (options.includes("explored")) {
+            report.put("explored", functions.size());
+        }
+        if (options.includes("unresolved")) {
+            report.put("unresolved", unresolved[0]);
+        }
+        if (options.includes("truncated")) {
+            var truncated = new LinkedHashMap<String, Boolean>();
+            truncated.put("depth", depthLimited);
+            truncated.put("nodes", nodeLimited);
+            truncated.put("paths", pathLimited);
+            report.put("truncated", truncated);
+        }
+        return report;
+    }
+
+    // Depth-first search for simple paths of exactly `length` steps, pruned by the distance to the goal.
+    // Returns false when the search budget ran out; stops early once `wanted` paths are found.
+    private boolean enumeratePaths(List<Address> trail, Address goal, int length,
+            Map<Address, LinkedHashMap<Address, List<PathEdge>>> adjacency, Map<Address, Integer> remaining,
+            List<List<Address>> found, int[] budget, int wanted) throws Exception {
+        if (found.size() >= wanted) {
+            return true;
+        }
+        if (--budget[0] < 0) {
+            return false;
+        }
+        monitor.checkCancelled();
+        var node = trail.get(trail.size() - 1);
+        int left = length - (trail.size() - 1);
+        if (node.equals(goal)) {
+            if (left == 0) {
+                found.add(List.copyOf(trail));
+            }
+            return true;
+        }
+        for (var next : adjacency.getOrDefault(node, new LinkedHashMap<>()).keySet()) {
+            Integer distance = remaining.get(next);
+            if (distance == null || distance > left - 1 || trail.contains(next) ||
+                    (next.equals(goal) && left != 1)) {
+                continue;
+            }
+            trail.add(next);
+            boolean complete = enumeratePaths(trail, goal, length, adjacency, remaining, found, budget, wanted);
+            trail.remove(trail.size() - 1);
+            if (!complete) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int candidateSteps(List<Address> path, Map<Address, LinkedHashMap<Address, List<PathEdge>>> adjacency) {
+        int count = 0;
+        for (int index = 0; index + 1 < path.size(); index++) {
+            if (adjacency.get(path.get(index)).get(path.get(index + 1)).stream().allMatch(PathEdge::candidate)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private Map<String, Object> context(JsonObject request, Options options) throws Exception {

@@ -161,6 +161,23 @@ QUERIES = {
         "fields_scope": "result",
         "echo": ["address"],
     },
+    "callpath": {
+        "description": "find the shortest call paths from one routine to another",
+        "parameters": {
+            "from": {**_address("an address inside the routine the paths start from"), "required": True},
+            "to": {**_address("an address inside the routine the paths reach"), "required": True},
+            "max_depth": _integer(1, 16, "maximum calls along a path", 8),
+            "limit": _integer(1, 64, "maximum paths to report", 8),
+            "max_nodes": _integer(1, 4096, "stop exploring after this many routines, including the start", 1024),
+            "proved_only": {"type": "boolean", "default": False,
+                            "description": "follow only proved edges, not candidate targets of indirect calls "
+                                           "and jumps"},
+            "compact": _COMPACT,
+        },
+        "fields": ["from", "to", "shortest", "paths", "explored", "unresolved", "truncated"],
+        "fields_scope": "result",
+        "echo": ["from", "to"],
+    },
     "context": {
         "description": "report a function's prototype, callees, and referenced data",
         "parameters": {

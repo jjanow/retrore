@@ -846,7 +846,7 @@ def _batch(args: argparse.Namespace) -> int:
     return int(bool(errors))
 
 
-_REGISTRY_COMMANDS = ("functions", "symbols", "inventory", "callgraph", "context", "coverage", "layout", "indirect",
+_REGISTRY_COMMANDS = ("functions", "symbols", "inventory", "callgraph", "callpath", "context", "coverage", "layout", "indirect",
                       "record-writes", "disasm", "project-summary")
 
 
@@ -920,6 +920,29 @@ def _indirect_row(row: dict) -> str:
     return f"{head}: {row.get('reason')}"
 
 
+def _callpath_head(report: dict) -> str:
+    """The start, the goal, and how many paths were found or why none were."""
+    head = f"{_location(report['from']['entry'])} {report['from']['name']} -> " \
+           f"{_location(report['to']['entry'])} {report['to']['name']}: "
+    limits = [name for name, hit in report["truncated"].items() if hit]
+    note = f" (truncated by {' and '.join(limits)} limit)" if limits else ""
+    if report["shortest"] is None:
+        return f"{head}no path within the explored {report['explored']} routines{note}"
+    return f"{head}{len(report['paths'])} paths, shortest {report['shortest']} steps{note}"
+
+
+def _callpath_row(path: dict) -> str:
+    """One path as a chain of routine names; a step through a candidate target is marked (candidate)."""
+    if not path["steps"]:
+        return "same routine"
+    names = [path["steps"][0]["from"]["name"]]
+    for step in path["steps"]:
+        via = step["sites"][0]
+        mark = " (candidate)" if step["candidate"] else ""
+        names.append(f"[{_location(via['address'])} {via['kind']}{mark}] {step['to']['name']}")
+    return " -> ".join(names)
+
+
 def _registry_query(args: argparse.Namespace) -> int:
     if args.command == "layout" and args.replace and not args.apply:
         raise GhidraError("--replace requires --apply", code="invalid_request")
@@ -965,6 +988,12 @@ def _registry_query(args: argparse.Namespace) -> int:
         ])
         page = report["pagination"]["edges"]
         print(f"{page['returned']}/{page['total']} edges")
+    elif command == "callpath":
+        print(_callpath_head(report))
+        for path in report["paths"][:_PREVIEW_LIMIT]:
+            print(f"  {_callpath_row(path)}")
+        if len(report["paths"]) > _PREVIEW_LIMIT:
+            print("Use --json for every path.")
     elif command == "context":
         print(report["prototype"])
         _print_page(report, "callees", [

@@ -1514,6 +1514,7 @@ lists. A `next_offset` other than `null` means more records remain.
 .venv/bin/retrore symbols --glob 'FAR*' --unit root --project out/phantasie-project
 .venv/bin/retrore inventory OV1 --project out/phantasie-project --limit 50
 .venv/bin/retrore callgraph OV1:20bb --direction callers --depth 3 --project out/phantasie-project
+.venv/bin/retrore callpath root:0010 OV1:20bb --project out/phantasie-project
 .venv/bin/retrore context OV1:20bb --project out/phantasie-project --json
 .venv/bin/retrore coverage --project out/phantasie-project
 .venv/bin/retrore gaps --unit OV1 --limit 20 --project out/phantasie-project --json
@@ -1525,6 +1526,7 @@ lists. A `next_offset` other than `null` means more records remain.
 | `symbols` | One of `name`, `prefix`, or `glob`, with optional `unit`, `ignore_case`, and `generated` | Symbols ordered by address, up to 100 per page by default and at most 1000 |
 | `inventory` | `unit` | The unit's bounds, functions, labels, and defined data, each paged separately |
 | `callgraph` | `address`, `direction`, `depth`, `max_nodes` | Functions reached from the root and the call edges between them |
+| `callpath` | `from`, `to`, `max_depth`, `max_nodes`, `proved_only` | The shortest call paths from one routine to another, with the call sites of each step |
 | `context` | `address` | Prototype, calling convention, return type, parameters, callees, and referenced data |
 | `gaps` | Optional `unit` | Undefined ranges in executable units, as for plain `gaps` |
 | `coverage` | Optional `unit` | Per-unit counts of functions, instruction bytes, data bytes, and undefined bytes |
@@ -1549,6 +1551,24 @@ caller to callee and count call sites. `truncated.depth` is true when a function
 has unvisited callers or callees. `truncated.nodes` is true when the node cap stopped the walk.
 `unresolved` counts calls without an analyzed function at the other end.
 
+`callpath FROM TO` answers how one routine reaches another, for example a script dispatcher reaching a
+drawing routine. It walks outward from the routine containing `FROM` and reports the shortest simple
+paths to the routine containing `TO`, shortest first. A step follows a call (direct, through a
+recovered call table, or to a proved indirect target), a jump that leaves the routine (a tail jump, or
+an overlay stub's far jump into its overlay), or a candidate target of an unresolved indirect call or
+jump (see `indirect`). Each path lists its steps; a step names both routines and every call or jump
+site between them, with the site's `kind` (`call` or `jump`) and Ghidra reference type. Sites that rely
+on a candidate target have the reference `CANDIDATE`, `candidate: true`, and the candidate's
+`evidence`. A step whose only sites are candidates is marked `candidate`, and so is a path with such a
+step; at each length, paths without candidate steps come first. `proved_only` (`--proved-only`) skips
+candidate targets. `max_depth` is the most steps in a path (1 to 16, default 8), `max_nodes` caps the
+walk at 1 to 4096 routines (default 1024), and `limit` is the most paths reported (1 to 64, default
+8). `shortest` is the length of the shortest path, or `null` when the explored routines hold none;
+`explored` counts the routines walked, and `truncated` tells whether the depth limit, the node cap, or
+the path limit (or the search budget) cut the answer short. An empty `paths` with no truncation means no
+path exists over the edges Ghidra and retrore know. Ghidra makes an overlay stub a thunk, so the stub
+carries the name of the overlay routine it jumps to; its entry is still the stub's address.
+
 `context` lists the routine's callees once per target, with call counts, and its data references
 once per target address. Each data reference gives the address, symbol name, defined data type and
 size at that address (`null` when the bytes are undefined), the reference types, and
@@ -1559,7 +1579,7 @@ With `--unit`, `--limit`, `--offset`, or `--fields`, `gaps` uses the shared pagi
 `undefined_bytes` then totals the ranges that match the filter. Plain `gaps` keeps its original
 output. `coverage` counts undefined bytes in initialized units only.
 
-`--fields` selects top-level result fields for `inventory`, `callgraph`, and `context`, such as
+`--fields` selects top-level result fields for `inventory`, `callgraph`, `callpath`, and `context`, such as
 `--fields functions,data`. Lists that are not selected are not computed. For `functions`, `symbols`,
 `gaps`, and `coverage`, `--fields` selects fields within each record. `functions` rows keep `query`
 and any `error`.
@@ -1567,7 +1587,7 @@ and any `error`.
 ### Errors, exit statuses, and time budgets
 
 `ghidra import`, `decomp`, `gaps`, `batch`, `xrefs`, `callers`, `callees`, `func`, `functions`,
-`symbols`, `inventory`, `callgraph`, `context`, `coverage`, and `trace` accept `--timeout SECONDS`.
+`symbols`, `inventory`, `callgraph`, `callpath`, `context`, `coverage`, and `trace` accept `--timeout SECONDS`.
 Imports default to 3600 seconds and single queries to 600. A batch defaults to
 600 seconds or 60 seconds per query, whichever is larger. `0` disables the limit. `trace` applies
 the budget to its `--project` comparison.
