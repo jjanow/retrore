@@ -1005,7 +1005,7 @@ public class RetroreQuery extends GhidraScript {
         var report = new LinkedHashMap<String, Object>();
         var pages = new LinkedHashMap<String, Page>();
         if (command.equals("xrefs")) {
-            crossReferences(address, options, report, pages);
+            crossReferences(address, request.has("size") ? request.get("size").getAsInt() : 1, options, report, pages);
         } else {
             Function function = getFunctionContaining(address);
             if (function == null) {
@@ -1033,10 +1033,19 @@ public class RetroreQuery extends GhidraScript {
         return report;
     }
 
-    private void crossReferences(Address address, Options options, Map<String, Object> report, Map<String, Page> pages)
-            throws Exception {
+    private void crossReferences(Address address, int size, Options options, Map<String, Object> report,
+            Map<String, Page> pages) throws Exception {
         if (!currentProgram.getMemory().contains(address)) {
             throw new IllegalArgumentException("address outside the loaded image: " + address);
+        }
+        // With size, collect references to and from every byte of [address, address + size).
+        var range = new ArrayList<Address>();
+        for (int index = 0; index < size; index++) {
+            Address next = address.addNoWrap(index);
+            if (!currentProgram.getMemory().contains(next)) {
+                throw new IllegalArgumentException("address range leaves the loaded image at " + next);
+            }
+            range.add(next);
         }
         if (options.includes("address")) {
             report.put("address", addressRecord(address, options.compact()));
@@ -1044,19 +1053,23 @@ public class RetroreQuery extends GhidraScript {
         var manager = currentProgram.getReferenceManager();
         if (!options.direction().equals("outgoing") && options.includes("incoming")) {
             var incoming = new ArrayList<Reference>();
-            for (var reference : manager.getReferencesTo(address)) {
-                monitor.checkCancelled();
-                if (options.matches(reference)) {
-                    incoming.add(reference);
+            for (var target : range) {
+                for (var reference : manager.getReferencesTo(target)) {
+                    monitor.checkCancelled();
+                    if (options.matches(reference)) {
+                        incoming.add(reference);
+                    }
                 }
             }
             report.put("incoming", referenceRecords("incoming", incoming, options, pages));
         }
         if (!options.direction().equals("incoming") && options.includes("outgoing")) {
             var outgoing = new ArrayList<Reference>();
-            for (var reference : manager.getReferencesFrom(address)) {
-                if (options.matches(reference)) {
-                    outgoing.add(reference);
+            for (var source : range) {
+                for (var reference : manager.getReferencesFrom(source)) {
+                    if (options.matches(reference)) {
+                        outgoing.add(reference);
+                    }
                 }
             }
             report.put("outgoing", referenceRecords("outgoing", outgoing, options, pages));

@@ -1749,6 +1749,8 @@ def main(argv: list[str] | None = None) -> int:
                                   help="return addresses as unit:offset strings where available")
         if name == "xrefs":
             query_parser.add_argument("--direction", choices=("incoming", "outgoing", "both"), help="select reference direction")
+            query_parser.add_argument("--size", type=int, metavar="N",
+                                      help="also list references to and from the next N-1 bytes (default 1)")
     for name in _REGISTRY_COMMANDS:
         _add_query_parser(commands, name)
     commands.choices["layout"].add_argument(

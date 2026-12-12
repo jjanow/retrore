@@ -72,6 +72,7 @@ QUERIES = {
             **_REFERENCE_OPTIONS,
             "direction": {"type": "string", "enum": ["incoming", "outgoing", "both"], "default": "both",
                           "description": "select reference direction"},
+            "size": _integer(1, 4096, "cover this many bytes from address, such as a string or record (default 1)"),
         },
         "fields": ["address", "incoming", "outgoing"],
         "fields_scope": "result",
