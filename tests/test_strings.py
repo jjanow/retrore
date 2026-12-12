@@ -163,3 +163,18 @@ def test_ghidra_reports_references_to_any_byte_of_a_string(tmp_path, capsys):
     assert report["strings"][0]["references"][0]["function"] == "entry"
     assert main(["strings", "--export", str(export), "--project", str(project), "--form", "pascal"]) == 0
     assert capsys.readouterr().out.splitlines()[1] == 'root:0030  "Pascal"  pascal  1 refs (root:0005)'
+
+
+def test_strings_checks_the_project_before_starting_ghidra(tmp_path):
+    export = _dos_export(tmp_path)
+    too_many = call_tool("strings", {"export": str(export), "project": str(tmp_path / "p"), "limit": 501})
+    assert too_many["isError"] and "at most 500" in too_many["structuredContent"]["error"]["message"]
+    missing = call_tool("strings", {"export": str(export), "project": str(tmp_path / "p")})
+    assert missing["structuredContent"]["error"]["code"] == "project_not_found"
+
+
+def test_xrefs_size_is_a_bounded_query_option():
+    from retrore.queries import QueryError, normalize_query
+    assert normalize_query({"command": "xrefs", "address": "root:0", "size": 16})["size"] == 16
+    with pytest.raises(QueryError, match="size must be an integer between 1 and 4096"):
+        normalize_query({"command": "xrefs", "address": "root:0", "size": 0})

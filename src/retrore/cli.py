@@ -1081,7 +1081,7 @@ def _relocs(args: argparse.Namespace) -> None:
 
 
 def _strings(args: argparse.Namespace) -> None:
-    limit = args.limit if args.json or args.limit or args.project else _PREVIEW_LIMIT
+    limit = args.limit if args.json or args.limit else _PREVIEW_LIMIT
     report = strings_report(args.export, unit=args.unit, encodings=args.encoding, min_length=args.min_length,
                             forms=args.form, limit=limit, offset=args.offset or 0, file_offsets=args.file_offsets,
                             project=args.project, program=args.program, timeout=args.timeout)
