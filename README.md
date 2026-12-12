@@ -1101,7 +1101,8 @@ session:
   instruction's code segment (`CS`) or from DS where Ghidra tracked it (`DS`), so a small constant can
   match a string near the start of a segment.
 
-`referenced` counts the strings on the page with either. With a project, a page holds 100 strings by
+`referenced` counts the strings on the page with Ghidra references, `with_immediates` those with
+immediate candidates. With a project, a page holds 100 strings by
 default and at most 500. MCP clients use the `strings` tool with the same options (`encodings` and
 `forms` as arrays).
 
