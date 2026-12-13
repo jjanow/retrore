@@ -12,13 +12,12 @@ attribution. Explore in this order:
 
 ### LINK-2 · Docs pointer
 
-Draft PR [morluto/rea#19332](https://github.com/morluto/rea/pull/19332), opened 2026-12-12 (branch
+PR [morluto/rea#19332](https://github.com/morluto/rea/pull/19332), opened 2026-12-12 (branch
 `docs/dos-overlay-exporter-pointer` on the `jjanow/rea` fork), refs #19331 (LINK-1, done). It adds one
 paragraph to the coverage boundaries in `docs/providers/ghidra-dos.md`: overlay code stays unmapped, disk
 images are not admitted, retrore can export them for Ghidra, and its output is not an REA target. Checked
-with REA's pinned `oxfmt@0.80.0 --check`; `npm run docs:check` was not run. **The user must review the diff,
-tick the Author readiness boxes and mark the PR ready.** REA forbids agents ticking them. Done when it is merged
-or closed. If maintainers decline the pointer in #19331, close it.
+with REA's pinned `oxfmt@0.80.0 --check`; `npm run docs:check` was not run. Readiness boxes ticked and the PR marked
+ready on the user's explicit instruction (2026-12-12). Done when it is merged or closed. If maintainers decline the pointer in #19331, close it.
 
 ### LINK-3 · Interop
 

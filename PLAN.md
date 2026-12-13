@@ -48,8 +48,8 @@ check can show that it is resolved. Platform-wide feature parity is deferred.
 Details in [docs/plan/backlog.md](docs/plan/backlog.md) (grep by ID).
 
 1. Links with REA: LINK-1 issue [#19331](https://github.com/morluto/rea/issues/19331) is open, waiting on
-   the maintainers. LINK-2 draft PR [#19332](https://github.com/morluto/rea/pull/19332) needs the user's
-   readiness sign-off, then review. Then LINK-3 interop, only if the reply asks for it.
+   the maintainers. LINK-2 PR [#19332](https://github.com/morluto/rea/pull/19332) is signed off and ready, waiting on
+   review. Then LINK-3 interop, only if the reply asks for it.
 
 CI runs only for a tagged release or when nothing else can test it (native Windows or Mac runner).
 
@@ -59,8 +59,7 @@ None.
 
 ## Open questions for the user
 
-- Review the diff of [morluto/rea#19332](https://github.com/morluto/rea/pull/19332), tick its Author readiness
-  boxes, and mark it ready for review. REA's rules let only the human owner do this.
+None.
 
 ## Last session
 
