@@ -64,8 +64,8 @@ None.
 ## Last session
 
 2026-12-12 (LINK-1, LINK-2). Opened REA issue [#19331](https://github.com/morluto/rea/issues/19331) (gap,
-retrore as exporter, asks for a docs pointer, interop, or neither). Opened draft docs PR
+retrore as exporter, asks for a docs pointer, interop, or neither). Opened docs PR
 [#19332](https://github.com/morluto/rea/pull/19332) from the `jjanow/rea` fork: one coverage-boundary
 paragraph in `docs/providers/ghidra-dos.md`. Verified: REA's pinned `oxfmt --check` passes on the file;
-their `docs:check` was not run. The deployed retrore matches `main` and `doctor` reports 1.3.0 as the latest.
+their `docs:check` and `docs:build` pass on their pinned Node. The deployed retrore matches `main` and `doctor` reports 1.3.0 as the latest.
 Resume by checking #19331 and #19332 for replies.
