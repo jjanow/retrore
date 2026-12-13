@@ -11,8 +11,8 @@ the work needs them.
 
 | File | What's in it | When to read it |
 | --- | --- | --- |
-| [docs/plan/done.md](docs/plan/done.md) | finished deliverables DOS-1 to DOS-4, X1-1, PC98-1, REL-1, AGENT-1 to AGENT-4: table, questions, acceptance checks | when a deliverable ID comes up |
-| [docs/plan/backlog.md](docs/plan/backlog.md) | open items LINK-1 to LINK-3 (REA) | when picking up an item |
+| [docs/plan/done.md](docs/plan/done.md) | finished deliverables DOS-1 to DOS-4, X1-1, PC98-1, REL-1, AGENT-1 to AGENT-4, LINK-1: table, questions, acceptance checks | when a deliverable ID comes up |
+| [docs/plan/backlog.md](docs/plan/backlog.md) | open items LINK-2 and LINK-3 (REA) | when picking up an item |
 | [docs/plan/sessions.md](docs/plan/sessions.md) | older "Last session" entries, newest first | when history matters |
 | [docs/validation.md](docs/validation.md) | tested formats and original releases | before opt-in validation |
 | [docs/benchmarks.md](docs/benchmarks.md) | measurements (DOS-3 and others) | when cost is in question |
@@ -47,8 +47,9 @@ check can show that it is resolved. Platform-wide feature parity is deferred.
 
 Details in [docs/plan/backlog.md](docs/plan/backlog.md) (grep by ID).
 
-1. Links with REA (user picks this up next session): LINK-1 proposal issue → LINK-2 docs pointer →
-   LINK-3 interop (only if wanted).
+1. Links with REA: LINK-1 issue [#19331](https://github.com/morluto/rea/issues/19331) is open, waiting on
+   the maintainers. LINK-2 draft PR [#19332](https://github.com/morluto/rea/pull/19332) needs the user's
+   readiness sign-off, then review. Then LINK-3 interop, only if the reply asks for it.
 
 CI runs only for a tagged release or when nothing else can test it (native Windows or Mac runner).
 
@@ -58,14 +59,14 @@ None.
 
 ## Open questions for the user
 
-None.
+- Review the diff of [morluto/rea#19332](https://github.com/morluto/rea/pull/19332), tick its Author readiness
+  boxes, and mark it ready for review. REA's rules let only the human owner do this.
 
 ## Last session
 
-2026-12-12 (1.3.0). AGENT-2 `callpath`, AGENT-3 `strings` (with the `immediates` query and `xrefs --size`),
-and AGENT-4 `retrore doctor` (missing Ghidra is a warning; user) built, merged, and released as
-[retrore 1.3.0](https://github.com/jjanow/retrore/releases/tag/v1.3.0) with AGENT-1. Verified: default
-suite 576 passed; Ghidra tests for changed areas 239 passed; release CI (Linux full suite 646 passed,
-Windows tiers) and publish in 18 min 52 s, which closes REL-1 (shared imports dropped). Deployed from the
-release wheel; `doctor` all ok. Non-release CI runs deleted; merged branches pruned. Running MCP sessions
-need `/mcp` to see the new tools. Resume with LINK-1.
+2026-12-12 (LINK-1, LINK-2). Opened REA issue [#19331](https://github.com/morluto/rea/issues/19331) (gap,
+retrore as exporter, asks for a docs pointer, interop, or neither). Opened draft docs PR
+[#19332](https://github.com/morluto/rea/pull/19332) from the `jjanow/rea` fork: one coverage-boundary
+paragraph in `docs/providers/ghidra-dos.md`. Verified: REA's pinned `oxfmt --check` passes on the file;
+their `docs:check` was not run. The deployed retrore matches `main` and `doctor` reports 1.3.0 as the latest.
+Resume by checking #19331 and #19332 for replies.

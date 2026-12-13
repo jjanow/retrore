@@ -1,5 +1,15 @@
 # Older sessions (newest first)
 
+## 2026-12-12 (1.3.0)
+
+AGENT-2 `callpath`, AGENT-3 `strings` (with the `immediates` query and `xrefs --size`),
+and AGENT-4 `retrore doctor` (missing Ghidra is a warning; user) built, merged, and released as
+[retrore 1.3.0](https://github.com/jjanow/retrore/releases/tag/v1.3.0) with AGENT-1. Verified: default
+suite 576 passed; Ghidra tests for changed areas 239 passed; release CI (Linux full suite 646 passed,
+Windows tiers) and publish in 18 min 52 s, which closes REL-1 (shared imports dropped). Deployed from the
+release wheel; `doctor` all ok. Non-release CI runs deleted; merged branches pruned. Running MCP sessions
+need `/mcp` to see the new tools. Resume with LINK-1.
+
 ## 2026-12-12 (AGENT-1)
 
 Shared imports (REL-1 step 3) stay deferred until the first tiered CI run (the 1.3.0

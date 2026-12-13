@@ -10,18 +10,18 @@ proposal issue first, docs changes within existing scope need no advance decisio
 titles follow Conventional Commits, and the human owner ticks the readiness box. Post as `jjanow`; no AI
 attribution. Explore in this order:
 
-### LINK-1 · Proposal issue
-
-Open an issue on REA describing the gap (overlay programs show only their root code) and naming retrore
-as an existing exporter; ask whether they want a docs pointer, interop, or neither.
-
 ### LINK-2 · Docs pointer
 
-If welcome, a `docs:` PR adding a limitations note to `docs/providers/ghidra-dos.md`: overlay executables,
-packed EXEs, and disk images are not loaded whole; retrore exports them for Ghidra.
+Draft PR [morluto/rea#19332](https://github.com/morluto/rea/pull/19332), opened 2026-12-12 (branch
+`docs/dos-overlay-exporter-pointer` on the `jjanow/rea` fork), refs #19331 (LINK-1, done). It adds one
+paragraph to the coverage boundaries in `docs/providers/ghidra-dos.md`: overlay code stays unmapped, disk
+images are not admitted, retrore can export them for Ghidra, and its output is not an REA target. Checked
+with REA's pinned `oxfmt@0.80.0 --check`; `npm run docs:check` was not run. **The user must review the diff,
+tick the Author readiness boxes and mark the PR ready.** REA forbids agents ticking them. Done when it is merged
+or closed. If maintainers decline the pointer in #19331, close it.
 
 ### LINK-3 · Interop
 
-Only if LINK-1 shows interest: REA opening a retrore export (`image.bin` and `map.json`, with segments and
-overlay units). REA's raw-binary mode maps one image at one address, so this is a new feature needing their
+Only if the reply on #19331 shows interest: REA opening a retrore export (`image.bin` and `map.json`, with segments and
+overlay units). REA's raw-binary mode maps the complete file at one caller-supplied address, so this is a new feature needing their
 scope decision. A REA showcase fits only if REA itself did the work on a case.

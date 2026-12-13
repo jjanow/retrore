@@ -2,6 +2,12 @@
 
 User decisions, newest first. Grep by item ID; not read at session start.
 
+## 2026-12-12 (LINK)
+
+- LINK-2: the user asked for LINK-1 and LINK-2 together, so the docs PR was opened with the issue instead
+  of waiting for a reply. It stays a draft until the user ticks the readiness boxes. If the maintainers
+  decline the pointer, close it.
+
 ## 2026-12-12
 
 - AGENT-4: a missing Ghidra is a `doctor` warning, not an error (file inspection and export work without it).

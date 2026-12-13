@@ -18,6 +18,7 @@ Deliverable IDs never change (grep `^### DOS-1` here). Links are repointed for t
 | AGENT-2 | [Call path between two routines](#agent-2--call-path-between-two-routines) | Complete (1.3.0) | None |
 | AGENT-3 | [Strings inventory](#agent-3--strings-inventory) | Complete (1.3.0) | None |
 | AGENT-4 | [Setup and health check](#agent-4--setup-and-health-check-retrore-doctor) | Complete (1.3.0) | None |
+| LINK-1 | [REA proposal issue](#link-1--rea-proposal-issue) | Complete (issue open, awaiting reply) | None |
 
 ### DOS-1 · Static cross-overlay call
 
@@ -194,3 +195,13 @@ Check: time the 1.3.0 release end to end and record it in docs/benchmarks.md.
 (run 49041212753): build 9 s; Windows 4 min 20 s; Linux 18 min 15 s, of which the full Ghidra suite took
 17 min 34 s (646 passed, 95 skipped, `-n auto`); publish 15 s. No step waited on the agent. Within the
 20 to 30 minute target, so shared imports (step 3) are dropped. Details in docs/benchmarks.md.
+
+### LINK-1 · REA proposal issue
+
+Opened [morluto/rea#19331](https://github.com/morluto/rea/issues/19331) on 2026-12-12 as `jjanow`, using the
+feature-request form. It describes the gap, which is source-derived from REA's `docs/providers/ghidra-dos.md`:
+the import maps only the initialized MZ module, so calls into overlay code (VROOMM, Turbo Pascal, LINK, MOVE)
+end at the stubs, and disk images are not admitted. It names retrore as the exporter and asks for a docs
+pointer, interop, or neither. The packer decompression is stated plainly and left to the maintainers to
+judge, since REA's scope excludes defeating commercial packing. REA was not run on an overlay program.
+The issue links the LINK-2 PR.
