@@ -1,14 +1,5 @@
 # Older sessions (newest first)
 
-## 2026-12-12 (LINK-1, LINK-2)
-
-Opened REA issue [#19331](https://github.com/morluto/rea/issues/19331) (gap,
-retrore as exporter, asks for a docs pointer, interop, or neither). Opened docs PR
-[#19332](https://github.com/morluto/rea/pull/19332) from the `jjanow/rea` fork: one coverage-boundary
-paragraph in `docs/providers/ghidra-dos.md`. Verified: REA's pinned `oxfmt --check` passes on the file;
-their `docs:check` and `docs:build` pass on their pinned Node. The deployed retrore matches `main` and `doctor` reports 1.3.0 as the latest.
-Resume by checking #19331 and #19332 for replies.
-
 ## 2026-12-12 (1.3.0)
 
 AGENT-2 `callpath`, AGENT-3 `strings` (with the `immediates` query and `xrefs --size`),
@@ -17,7 +8,7 @@ and AGENT-4 `retrore doctor` (missing Ghidra is a warning; user) built, merged, 
 suite 576 passed; Ghidra tests for changed areas 239 passed; release CI (Linux full suite 646 passed,
 Windows tiers) and publish in 18 min 52 s, which closes REL-1 (shared imports dropped). Deployed from the
 release wheel; `doctor` all ok. Non-release CI runs deleted; merged branches pruned. Running MCP sessions
-need `/mcp` to see the new tools. Resume with LINK-1.
+need `/mcp` to see the new tools.
 
 ## 2026-12-12 (AGENT-1)
 
@@ -44,8 +35,8 @@ Published [retrore 1.2.0](https://github.com/jjanow/retrore/releases/tag/v1.2.0)
 (DOS-4) on `7d08105` with the CI-tested wheel; [release CI](https://github.com/jjanow/retrore/actions/runs/49012305886)
 passed on Linux (22 min) and Windows (47 min). Local Ghidra suite: 610 passed, 95 skipped (25 min serial;
 9 min with `pytest -n 8`). Redeployed `~/.local/share/retrore` from that wheel. Planned REL-1 (faster releases,
-step 1 done in docs/releasing.md), AGENT-1 to AGENT-4 for 1.3.0 (AGENT-4 includes a release version check),
-and LINK-1 to LINK-3 for REA. Resume with REL-1. Running MCP sessions need `/mcp` reconnect for 1.2.0.
+step 1 done in docs/releasing.md) and AGENT-1 to AGENT-4 for 1.3.0 (AGENT-4 includes a release version check).
+Resume with REL-1. Running MCP sessions need `/mcp` reconnect for 1.2.0.
 
 ## 2026-12-12 (DOS-4)
 
